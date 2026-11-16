@@ -138,5 +138,10 @@ print(tree.facts)  # the facts of the transformed source
   accessed afterwards, which saves time if only the text is needed.
 - `write()` writes each source to the destination given to `parse()`,
   or prints it.
-- Errors derived by meta-encodings are raised as
-  `aspen.tree.TransformError`.
+- Syntax errors are raised as `aspen.tree.ParseError`, both in sources
+  given to `parse()` and when the edits of a transformation introduce
+  them. Errors derived explicitly by meta-encodings via
+  `aspen(exception(N,E))` are raised as
+  `aspen.tree.TransformError`. After a ParseError, the state of the
+  `AspenTree` is unspecified, so users should start over with a new
+  one.
