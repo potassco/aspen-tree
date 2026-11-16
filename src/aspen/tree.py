@@ -89,6 +89,11 @@ class TransformError(Exception):
     error."""
 
 
+class ParseError(Exception):
+    """Exception raised when a source has syntax errors, when it is
+    parsed, or after the edits of a transformation."""
+
+
 def id_counter(start: int = 0, step: int = 1) -> Generator[Symbol, None, None]:
     """Simple infinite generator that yields clingo Numbers, starting
     from start, with increment given by step."""
@@ -346,7 +351,10 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         return facts
 
     def _reify_ts_subtree(
-        self, subtree_root_node: ts.Node, source: Source
+        self,
+        subtree_root_node: ts.Node,
+        source: Source,
+        edited: bool = False,
     ) -> list[Symbol]:
         """Reify tree-sitter subtree with input root node into a list of facts.
 
@@ -355,9 +363,9 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
 
         Collects any ERROR/MISSING nodes found while walking the
         subtree, and - when self.raise_syntax_errors is set (the
-        default) - raises a TransformError for them immediately after
+        default) - raises a ParseError for them immediately after
         reification, rather than waiting for a transformation to
-        query for them.
+        query for them (see _raise_syntax_errors for edited).
         """
         subtree_root_id = next(self._id_generator)
         stack: list[tuple[Symbol, ts.Node]] = [(subtree_root_id, subtree_root_node)]
@@ -384,14 +392,18 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 prev_child_id = child_id
                 stack.append((child_id, child))
         if self.raise_syntax_errors and syntax_error_nodes:
-            self._raise_syntax_errors(source, syntax_error_nodes)
+            self._raise_syntax_errors(source, syntax_error_nodes, edited)
         return facts
 
     def _raise_syntax_errors(
-        self, source: Source, syntax_error_nodes: list[ts.Node]
+        self,
+        source: Source,
+        syntax_error_nodes: list[ts.Node],
+        edited: bool,
     ) -> None:
-        """Raise a TransformError describing the given ERROR/MISSING
-        nodes of a source, sorted by position."""
+        """Raise a ParseError describing the given ERROR/MISSING nodes
+        of a source, sorted by position, stating that they were
+        introduced by the edits of a transformation if edited is set."""
         language = source.parser.language
         assert language is not None
         syntax_error_nodes.sort(
@@ -404,10 +416,14 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             )
             for node in syntax_error_nodes
         ]
-        raise TransformError("\n".join(messages))
+        if edited:
+            messages.insert(
+                0, "The edits of the transformation introduced syntax errors:"
+            )
+        raise ParseError("\n".join(messages))
 
     def _check_syntax_errors(self, source: Source) -> None:
-        """Raise a TransformError if the current parse tree of the
+        """Raise a ParseError if the current parse tree of the
         source contains ERROR/MISSING nodes, and raise_syntax_errors
         is set. Only descends into subtrees containing errors."""
         if not self.raise_syntax_errors:
@@ -421,7 +437,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             if node.has_error:
                 stack.extend(node.children)
         if syntax_error_nodes:
-            self._raise_syntax_errors(source, syntax_error_nodes)
+            self._raise_syntax_errors(source, syntax_error_nodes, edited=True)
 
     def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> list[Symbol]:
         """Reify tree-sitter tree into a set of facts."""
@@ -1062,7 +1078,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         if parent is not None and parent_node is not None:
             first_index = parent_node.children.index(siblings[0])
         for idx, node in enumerate(siblings):
-            subtree_facts = self._reify_ts_subtree(node, source)
+            subtree_facts = self._reify_ts_subtree(node, source, edited=True)
             node_id = subtree_facts[0].arguments[0]
             facts.extend(subtree_facts)
             if prev_sibling is not None:
