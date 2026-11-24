@@ -14,16 +14,16 @@ bdg_sat_var(1,"Z",Z) :- bdg_dom(Z), bdg_sat.
 bdg_uf(1,X,Y) :- a(X,Y), bdg_uf_var(1,X,Y,"Z",Z), not c(Y,Z).
 bdg_uf(1,X,Y) :- a(X,Y), not b(X).
 %* BDG: domain *%
+bdg_dom(Y) :- c(Y,Z).
+bdg_dom(Z) :- c(Y,Z).
 bdg_dom(X) :- b(X).
-bdg_dom(X) :- c(X,_).
-bdg_dom(X) :- c(_,X).
 %* BDG: (2) guess answer set candidates *%
-{ a(X1,X2) } :- bdg_dom(X1), bdg_dom(X2).
+{ a(X,Y) } :- bdg_dom(X), bdg_dom(Y).
 %* BDG: (6), (8) all rules are satisfied *%
 bdg_sat :- bdg_sat(1).
 :- not bdg_sat.
 %* BDG: (12) every atom is justified *%
-:- a(X1,X2), bdg_uf(1,X1,X2).
+:- a(X,Y), bdg_uf(1,X,Y).
 #show a/2.
 #show b/1.
 #show c/2.

@@ -5,77 +5,87 @@
 %   V. Besin, M. Hecher, S. Woltran: Body-Decoupled Grounding via
 %   Solving: A Novel Approach on the ASP Bottleneck. IJCAI 2022.
 %
-% The input is a clingo program consisting of facts, normal rules and
-% integrity constraints, whose bodies consist of (default negated)
-% atoms and comparisons over variables and constants. The program is
-% rewritten into a non-ground disjunctive program over the domain
-% predicate bdg_dom/1, whose grounding is R(Pi), e.g. via
+% Usage:
 %
 %   aspen transform prog.lp -l clingo -f bdg.lp | clingo -n 0
 %
-% (--control-options='-c header=0' leaves out the comments). Each rule r is
-% replaced by its rules (3)-(5), (7) and (9)-(11), and the rules (2),
-% (6), (8) and (12), as well as the rules computing the domain, are
-% appended to the end of the program. Facts are kept as they are.
+% (--control-options='-c header=0' leaves out the comments).
+%
+% The input consists of facts, normal rules and integrity constraints,
+% whose bodies consist of (default negated) atoms and comparisons over
+% variables and constants. Each rule r is replaced by a non-ground
+% rewriting over the domain predicate bdg_dom/1, which grounds to the
+% rules (3)-(5), (7) and (9)-(11) of r, and the rules (2), (6), (8),
+% (12) and those defining the domain are appended to the end of the
+% program. Facts are kept as they are. As suggested in the paper, the
+% disjunctions of (2) and (9) are written as choice rules, so that only
+% the saturation of (3) is disjunctive.
 %
 % Auxiliary atoms (L is the number of rule r, in order of appearance):
 %
-%   bdg_dom(d)                 d is a domain value
-%   bdg_sat                    sat
-%   bdg_sat(L)                 sat_r
-%   bdg_sat_var(L,"X",d)       sat_X(d) of rule r
-%   bdg_uf(L,D)                uf_r(D), for the head values D
-%   bdg_uf_var(L,D,"Y",d)      uf_Y(<D,d>) of rule r
+%   bdg_dom(d)              d is a domain value
+%   bdg_sat                 sat:          all rules are satisfied
+%   bdg_sat(L)              sat_r:        rule r is satisfied
+%   bdg_sat_var(L,"X",d)    sat_X(d):     X is assigned d in the check of r
+%   bdg_uf(L,D)             uf_r(D):      r fails to justify its head h(D)
+%   bdg_uf_var(L,D,"Y",d)   uf_Y(<D,d>):  Y is assigned d to justify h(D)
 %
-% The domain dom(Pi) consists of the values of the facts of the
-% predicates that occur in no rule head, and of the constants of the
-% rules (Pi is assumed to have only variables in rules in the paper).
+% For example, the rule  a(X,Y) :- b(X), c(Y,Z).  is replaced by
+%
+%   bdg_sat_var(1,"X",X) : bdg_dom(X).                                 (3)
+%   ...
+%   bdg_sat(1) :- bdg_sat_var(1,"X",X), not b(X).                      (4)
+%   bdg_sat(1) :- bdg_sat_var(1,"X",X), bdg_sat_var(1,"Y",Y), a(X,Y).  (5)
+%   bdg_sat_var(1,"X",X) :- bdg_dom(X), bdg_sat.                       (7)
+%   ...
+%   1 { bdg_uf_var(1,X,Y,"Z",Z) : bdg_dom(Z) } 1 :- a(X,Y).            (9)
+%   bdg_uf(1,X,Y) :- a(X,Y), bdg_uf_var(1,X,Y,"Z",Z), not c(Y,Z).      (10)
+%   bdg_uf(1,X,Y) :- a(X,Y), not b(X).                                 (10)
 
 #include "@aspen/clingo/derived_predicates/symbol_signature.lp".
+#include "@aspen/generic/queries/make_list.lp".
 
-% ---------------------------------------------------------------------
-% Statements
-% ---------------------------------------------------------------------
+#const header=1.
 
+% =====================================================================
+% Analysis of the input program
+% =====================================================================
+
+% stmt(S,St,I): St is the I-th statement of source S
 stmt(S,St,I) :- source_root(S,Root), child(Root,St), type(St,_),
   named_child_index(St,I).
 
+sign(N) :- child(N,C), field(C,"sign").
 has_body(St) :- stmt(_,St,_), child(St,B), field(B,"body").
 
-% the atom of a head consisting of a single positive literal
+% head_atom(St,A): the head of rule St is the positive atom A
 head_atom(St,A) :- stmt(_,St,_), type(St,"rule"),
-  child(St,H), field(H,"head"), type(H,"literal"),
-  not sign(H), child(H,A), field(A,"atom"), type(A,"symbolic_atom").
+  child(St,H), field(H,"head"), type(H,"literal"), not sign(H),
+  child(H,A), field(A,"atom"), type(A,"symbolic_atom").
 
-sign(N) :- child(N,C), field(C,"sign").
-
-% body literals with their atom (or comparison) and polarity
-body_lit(St,L,A,pos) :- body_lit(St,L,A), not sign(L).
-body_lit(St,L,A,neg) :- body_lit(St,L,A),
-  child(L,G), field(G,"sign"), type(G,"default_negation").
+% body_lit(St,L,A,S): L is a body literal of St with atom (or
+% comparison) A and polarity S (pos or neg)
 body_lit(St,L,A) :- stmt(_,St,_), child(St,B), field(B,"body"),
   child(B,L), type(L,"body_literal"),
   child(L,A), field(A,"atom"), type(A,("symbolic_atom";"comparison")).
+body_lit(St,L,A,pos) :- body_lit(St,L,A), not sign(L).
+body_lit(St,L,A,neg) :- body_lit(St,L,A),
+  child(L,G), field(G,"sign"), type(G,"default_negation").
 
+% rule(St): St is rewritten, i.e. a rule with a body or a constraint;
+% label(St,L,LS): St is the L-th such statement (LS is L as string)
 fact(St) :- head_atom(St,_), not has_body(St).
-
-% the statements rewritten by BDG, numbered in order of appearance
 rule(St) :- head_atom(St,_), has_body(St).
 rule(St) :- stmt(_,St,_), type(St,"integrity_constraint").
-
 label(St,L,@symbol_to_string(L)) :- rule(St), stmt(S,St,I),
   L = #count{ S',I' : rule(St'), stmt(S',St',I'), (S',I') <= (S,I) }.
 
-% ---------------------------------------------------------------------
-% Atoms, terms, variables and predicates
-% ---------------------------------------------------------------------
-
+% atom(St,A): A is an atom or comparison of statement St
 atom(St,A) :- head_atom(St,A).
 atom(St,A) :- body_lit(St,_,A,_).
 
-% the arguments of atoms and comparisons
-args(A,Ts) :- atom(_,A), type(A,"symbolic_atom"),
-  child(A,Ts), field(Ts,"arguments"), type(Ts,"terms").
+% arg(A,T): T is an argument of atom or comparison A
+args(A,Ts) :- atom(_,A), child(A,Ts), field(Ts,"arguments"), type(Ts,"terms").
 arg(A,T) :- args(A,Ts), child(Ts,T), type(T,_).
 arg(A,T) :- atom(_,A), type(A,"comparison"), child(A,T), type(T,Ty),
   Ty != "relation".
@@ -84,19 +94,20 @@ constant(T) :- arg(_,T), type(T,("number";"string")).
 constant(T) :- arg(_,T), type(T,"function"),
   #false: child(T,C), field(C,"arguments").
 
+% var(A,V): variable V occurs in atom A; rvar(St,V): in statement St
 var(A,V) :- arg(A,T), type(T,"variable"), leaf_text(T,V).
-
 rvar(St,V) :- atom(St,A), var(A,V).
 head_var(St,V) :- head_atom(St,A), var(A,V).
+nonhead_var(St,V) :- rvar(St,V), head_atom(St,_), not head_var(St,V).
 
+% predicates: idb are those defined by rules, edb the others
 pred(A,P) :- atom(_,A), type(A,"symbolic_atom"), symbol_signature(A,P).
-
 idb(P) :- rule(St), head_atom(St,A), pred(A,P).
 edb(P) :- atom(_,A), pred(A,P), not idb(P).
 
-% ---------------------------------------------------------------------
+% =====================================================================
 % Restrictions of the prototype
-% ---------------------------------------------------------------------
+% =====================================================================
 
 supported_stmt("rule";"integrity_constraint";"show_signature").
 unsupported(St,"statement") :- stmt(_,St,_), type(St,T), not supported_stmt(T).
@@ -125,7 +136,7 @@ safe(St,V) :- body_lit(St,_,A,pos), type(A,"symbolic_atom"), var(A,V).
 aspen(exception(node(St),format("BDG: variable {} is unsafe.",(V,()))))
   :- rvar(St,V), not safe(St,V).
 
-% tightness, on the level of predicates
+% tightness, checked on the level of predicates
 dep(P,Q) :- rule(St), head_atom(St,H), pred(H,P),
   body_lit(St,_,A,pos), pred(A,Q), idb(Q).
 reach(P,Q) :- dep(P,Q).
@@ -134,167 +145,166 @@ aspen(exception(node(St),"BDG: the program is not tight (positive cycle through 
   rule(St), head_atom(St,H), pred(H,P), body_lit(St,_,A,pos), pred(A,Q),
   reach(Q,P).
 
-% ---------------------------------------------------------------------
-% Lists of texts
-% ---------------------------------------------------------------------
+% =====================================================================
+% Output
+% =====================================================================
 %
-% list(Id,L) is the list of the texts T of item(Id,R,T), ordered by
-% their ranks R, which are given by key(Id,R). The keys must not
-% depend on the texts, which in turn may depend on lists: this keeps
-% the recursion positive (the @aspen make_list query uses an
-% aggregate over the elements, which does not terminate when lists
-% are nested this way).
-
-list_succ(Id,R,R') :- key(Id,R), key(Id,R'), R < R',
-  #false: key(Id,R''), R < R'', R'' < R'.
-list_from(Id,R,(T,())) :- key(Id,R), item(Id,R,T),
-  #false: key(Id,R'), R < R'.
-list_from(Id,R,(T,L)) :- list_succ(Id,R,R'), list_from(Id,R',L), item(Id,R,T).
-list(Id,L) :- list_from(Id,R,L), #false: key(Id,R'), R' < R.
+% The output consists of two kinds of sections: rule(St), which
+% replaces rule St, and global, which is appended to the program. A
+% section consists of texts, text(Sec,Rank,T), printed in the order of
+% their ranks. Most texts are rules, given by
+%
+%   out(Sec,Rank,H)       a rule with head H (none for a constraint),
+%   body((Sec,Rank),K,B)  whose body contains the literal B at position
+%                         K (literals with equal K are ordered by text).
+%
+% The texts of heads and literals are templates (see the aspen
+% documentation), mostly made from the text of input nodes and
+% variable names V of the input rule, which are reused in the output.
 
 % ---------------------------------------------------------------------
-% Text building blocks
+% Printing
 % ---------------------------------------------------------------------
 
-% the literal falsifying a body literal, or satisfying the head
+% the body literals of a rule, as a list
+aspen(query(make_list(Id,B,(K,B)))) :- body(Id,K,B).
+has_out_body(Sec,R) :- body((Sec,R),_,_).
+
+text(Sec,R,format("{}.",(H,()))) :- out(Sec,R,H), not has_out_body(Sec,R).
+text(Sec,R,format("{} :- {}.",(H,(join(", ",L),())))) :-
+  out(Sec,R,H), H != none, aspen(return(make_list((Sec,R)),L)).
+text(Sec,R,format(":- {}.",(join(", ",L),()))) :-
+  out(Sec,R,none), aspen(return(make_list((Sec,R)),L)).
+
+% lines(Sec,L): the list of the texts of section Sec, ordered by rank.
+% This cannot use make_list, as its elements are themselves built from
+% lists, which make_list does not support.
+next(Sec,R,R') :- text(Sec,R,_), text(Sec,R',_), R < R',
+  #false: text(Sec,R'',_), R < R'', R'' < R'.
+lines_from(Sec,R,(T,())) :- text(Sec,R,T), not next(Sec,R,_).
+lines_from(Sec,R,(T,L)) :- text(Sec,R,T), next(Sec,R,R'), lines_from(Sec,R',L).
+lines(Sec,L) :- lines_from(Sec,R,L), not next(Sec,_,R).
+
+aspen(replace(node(St),join("\n",L))) :- rule(St), lines(rule(St),L).
+
+last(St) :- stmt(S,St,I), (S,I) = #max{ (S',I') : stmt(S',St',I') }.
+aspen(append(node(St),format("\n{}",(join("\n",L),())))) :-
+  last(St), rule(_), lines(global,L).
+
+% ---------------------------------------------------------------------
+% Building blocks
+% ---------------------------------------------------------------------
+
+% sat_var(St,V,T): T is the atom sat_V(V) of rule St
+sat_var(St,V,format("bdg_sat_var({},\"{}\",{})",(LS,(V,(V,()))))) :-
+  label(St,_,LS), rvar(St,V).
+
+% head_args(H,T): T is ",t1,...,tn" for head atom H = p(t1,...,tn)
+head_args(H,format(",{}",(original(node(Ts)),()))) :- head_atom(_,H), args(H,Ts).
+head_args(H,"") :- head_atom(_,H), not args(H,_).
+
+% uf(St,T): T is the atom uf_r(D) of rule St, where D are the
+% variables of its head; uf_var(St,V,T): T is the atom uf_V(<D,V>)
+uf(St,format("bdg_uf({}{})",(LS,(D,())))) :-
+  label(St,_,LS), head_atom(St,H), head_args(H,D).
+uf_var(St,V,format("bdg_uf_var({}{},\"{}\",{})",(LS,(D,(V,(V,())))))) :-
+  label(St,_,LS), head_atom(St,H), head_args(H,D), nonhead_var(St,V).
+
+% falsify(A,T): T is the literal that holds if the body literal with
+% atom A is false, or if the head atom A is true
 falsify(A,format("not {}",(original(node(A)),()))) :- body_lit(_,_,A,pos).
 falsify(A,original(node(A))) :- body_lit(_,_,A,neg).
 falsify(A,original(node(A))) :- head_atom(St,A), rule(St).
 
-% assignment atoms sat_X(D_X) of rule r
-sat_var(St,V,format("bdg_sat_var({0},\"{1}\",{1})",(LS,(V,()))))
-  :- label(St,_,LS), rvar(St,V).
-
-% the head values D of uf_r(D), and the atoms uf_r(D) and uf_Y(<D,d>)
-uf_key(St,format("{},{}",(LS,(original(node(Ts)),())))) :-
-  label(St,_,LS), head_atom(St,A), args(A,Ts).
-uf_key(St,LS) :- label(St,_,LS), head_atom(St,A), not args(A,_).
-uf(St,format("bdg_uf({})",(K,()))) :- uf_key(St,K).
-nonhead_var(St,V) :- rule(St), head_atom(St,_), rvar(St,V), not head_var(St,V).
-uf_var(St,V,format("bdg_uf_var({0},\"{1}\",{1})",(K,(V,()))))
-  :- uf_key(St,K), nonhead_var(St,V).
-
-% generic variables X1,...,Xn and domain atoms for predicates of arity n
-arity(N) :- idb((_,N)), N > 0.
-key(vars(N),I;dom(N),I) :- arity(N), I = 1..N.
-item(vars(N),I,format("X{}",(@symbol_to_string(I),()))) :- key(vars(N),I).
-item(dom(N),I,format("bdg_dom(X{})",(@symbol_to_string(I),()))) :- key(dom(N),I).
-vars(N,join(",",L)) :- list(vars(N),L).
-dom(N,join(", ",L)) :- list(dom(N),L).
-
-% the generic atom p(X1,...,Xn) of predicate p/n
-gen_atom((P,0),P) :- idb((P,0)).
-gen_atom((P,N),format("{}({})",(P,(VS,())))) :- idb((P,N)), vars(N,VS).
-
 % ---------------------------------------------------------------------
-% Rewriting of the rules
+% The rewriting of each rule r (section rule(St))
 % ---------------------------------------------------------------------
 
-#const header=1.
+text(rule(St),(0,0),format("%* BDG rule {}: {} *%",(LS,(original(node(St)),()))))
+  :- label(St,_,LS), header=1.
 
-key(rule(St),(0,0)) :- rule(St), header=1.
-item(rule(St),(0,0),format("%* BDG rule {}: {} *%",(LS,(original(node(St)),()))))
-  :- label(St,_,LS).
+% Ensure satisfiability: r is satisfied by every assignment of its
+% variables to domain values. An assignment is guessed by (3), and
+% sat_r derived by (4) and (5) if it falsifies a body literal or
+% satisfies the head. Together with (6)-(8) below, this is saturation:
+% sat holds in an answer set only if it is derived for every guess.
 
-% (3) guess the assignment of each variable
-key(rule(St),(1,V)) :- rule(St), rvar(St,V).
-item(rule(St),(1,V),format("{} : bdg_dom({}).",(T,(V,())))) :- sat_var(St,V,T).
+% (3)  sat_V(d) : dom(d).
+out(rule(St),(1,V),format("{} : bdg_dom({})",(T,(V,())))) :- sat_var(St,V,T).
 
-% (4), (5) the rule is satisfied by the assignment
-key(sat(St,A),(0,V)) :- rule(St), atom(St,A), var(A,V).
-key(sat(St,A),(1,0)) :- rule(St), atom(St,A).
-item(sat(St,A),(0,V),T) :- key(sat(St,A),(0,V)), sat_var(St,V,T).
-item(sat(St,A),(1,0),T) :- key(sat(St,A),(1,0)), falsify(A,T).
+% (4), (5)  sat_r :- sat_V(V) for each variable V of A, falsify(A).
+out(rule(St),(2,A),format("bdg_sat({})",(LS,()))) :- label(St,_,LS), atom(St,A).
+body((rule(St),(2,A)),1,T) :- out(rule(St),(2,A),_), var(A,V), sat_var(St,V,T).
+body((rule(St),(2,A)),2,T) :- out(rule(St),(2,A),_), falsify(A,T).
 
-key(rule(St),(2,A)) :- rule(St), atom(St,A).
-item(rule(St),(2,A),format("bdg_sat({}) :- {}.",(LS,(join(", ",L),()))))
-  :- label(St,_,LS), list(sat(St,A),L).
+% (7)  sat_V(V) :- dom(V), sat.
+out(rule(St),(3,V),T) :- sat_var(St,V,T).
+body((rule(St),(3,V)),1,format("bdg_dom({})",(V,()))) :- out(rule(St),(3,V),_).
+body((rule(St),(3,V)),2,"bdg_sat") :- out(rule(St),(3,V),_).
 
-% (7) saturation
-key(rule(St),(3,V)) :- rule(St), rvar(St,V).
-item(rule(St),(3,V),format("{} :- bdg_dom({}), bdg_sat.",(T,(V,())))) :- sat_var(St,V,T).
+% Prevent unfoundedness: each true head atom h(D) is justified by some
+% rule. For each non-head variable Y, (9) guesses one value to justify
+% h(D) with, and (10), (11) derive uf_r(D) if the guessed values
+% falsify a body literal, i.e. if r fails to justify h(D).
 
-% (9) guess the assignment of the non-head variables for justifying the head
-key(rule(St),(4,V)) :- nonhead_var(St,V).
-item(rule(St),(4,V),format("1 {{ {} : bdg_dom({}) }} 1 :- {}.",(T,(V,(original(node(H)),())))))
-  :- uf_var(St,V,T), head_atom(St,H).
+% (9)  1 { uf_Y(<D,Y>) : dom(Y) } 1 :- h(D).
+out(rule(St),(4,V),format("1 {{ {} : bdg_dom({}) }} 1",(T,(V,())))) :- uf_var(St,V,T).
+body((rule(St),(4,V)),1,original(node(H))) :- out(rule(St),(4,V),_), head_atom(St,H).
 
-% (10), (11) the rule fails to justify the head under the assignment
-key(uf(St,A),(0,0)) :- rule(St), head_atom(St,_), body_lit(St,_,A,_).
-key(uf(St,A),(1,V)) :- key(uf(St,A),(0,0)), var(A,V), nonhead_var(St,V).
-key(uf(St,A),(2,0)) :- key(uf(St,A),(0,0)).
-item(uf(St,A),(0,0),original(node(H))) :- key(uf(St,A),(0,0)), head_atom(St,H).
-item(uf(St,A),(1,V),T) :- key(uf(St,A),(1,V)), uf_var(St,V,T).
-item(uf(St,A),(2,0),T) :- key(uf(St,A),(2,0)), falsify(A,T).
-
-key(rule(St),(5,A)) :- key(uf(St,A),(0,0)).
-item(rule(St),(5,A),format("{} :- {}.",(U,(join(", ",L),()))))
-  :- uf(St,U), list(uf(St,A),L).
-
-aspen(replace(node(St),join("\n",L))) :- rule(St), list(rule(St),L).
+% (10), (11)  uf_r(D) :- h(D), uf_Y(<D,Y>) for each non-head variable Y
+%                        of A, falsify(A).
+out(rule(St),(5,A),U) :- uf(St,U), body_lit(St,_,A,_).
+body((rule(St),(5,A)),0,original(node(H))) :- out(rule(St),(5,A),_), head_atom(St,H).
+body((rule(St),(5,A)),1,T) :- out(rule(St),(5,A),_), var(A,V), uf_var(St,V,T).
+body((rule(St),(5,A)),2,T) :- out(rule(St),(5,A),_), falsify(A,T).
 
 % ---------------------------------------------------------------------
-% Global rules, appended to the end of the program
+% The global rules (section global)
 % ---------------------------------------------------------------------
 
-key(global,(0,0)) :- header=1.
-item(global,(0,0),"%* BDG: domain *%") :- key(global,(0,0)).
+% Domain. The values of the extensional atoms of the rules, and the
+% constants of the rules: dom(X) :- q(...,X,...). Unlike in the paper,
+% the values of facts not used by any rule are not included, which they
+% do not need to be.
+text(global,(1,0),"%* BDG: domain *%") :- header=1.
+out(global,(1,(A,V)),format("bdg_dom({})",(V,()))) :-
+  rule(St), body_lit(St,_,A,pos), pred(A,P), edb(P), var(A,V).
+body((global,(1,(A,V))),1,original(node(A))) :- out(global,(1,(A,V)),_).
 
-% the domain: the values of the facts of predicates not defined by
-% rules, and the constants of the rules
-key(dom_args(P,N,I),J) :- edb((P,N)), I = 1..N, J = 1..N.
-item(dom_args(P,N,I),I,"X") :- key(dom_args(P,N,I),I).
-item(dom_args(P,N,I),J,"_") :- key(dom_args(P,N,I),J), I != J.
-key(global,(1,(P,N,I))) :- key(dom_args(P,N,I),_).
-item(global,(1,(P,N,I)),format("bdg_dom(X) :- {}({}).",(P,(join(",",L),()))))
-  :- key(global,(1,(P,N,I))), list(dom_args(P,N,I),L).
-
+% (the rank is the text of the constant if available, to avoid duplicates)
 rule_constant(T) :- rule(St), atom(St,A), arg(A,T), constant(T).
-const_text(C,C) :- rule_constant(T), type(T,"function"), child(T,I),
-  leaf_text(I,C).
-const_text(C,C) :- rule_constant(T), type(T,"number"), leaf_text(T,C).
-const_text(T,original(node(T))) :- rule_constant(T), type(T,"string").
-key(global,(2,K)) :- const_text(K,_).
-item(global,(2,K),format("bdg_dom({}).",(C,()))) :- const_text(K,C).
+const_rank(T,C) :- rule_constant(T), type(T,"number"), leaf_text(T,C).
+const_rank(T,C) :- rule_constant(T), type(T,"function"), child(T,I), leaf_text(I,C).
+const_rank(T,T) :- rule_constant(T), type(T,"string").
+out(global,(2,C),format("bdg_dom({})",(original(node(T)),()))) :-
+  const_rank(T,C), T = #min{ T' : const_rank(T',C) }.
 
-% (2) guess answer set candidates
-key(global,(3,0)) :- header=1, idb(_).
-item(global,(3,0),"%* BDG: (2) guess answer set candidates *%") :- key(global,(3,0)).
-key(global,(4,P)) :- idb(P).
-item(global,(4,(P,0)),format("{{ {} }}.",(G,()))) :- gen_atom((P,0),G).
-item(global,(4,(P,N)),format("{{ {} }} :- {}.",(G,(D,())))) :-
-  gen_atom((P,N),G), dom(N,D).
+% (2) Guess answer set candidates: { h(D) } :- dom(D). The head atom of
+% the first rule of each predicate is used as generic atom h(D).
+generic(P,H) :- idb(P), H = #min{ H' : rule(St), head_atom(St,H'), pred(H',P) }.
 
-% (6), (8) all rules are satisfied
-key(global,(5,0)) :- header=1, rule(_).
-item(global,(5,0),"%* BDG: (6), (8) all rules are satisfied *%") :- key(global,(5,0)).
-key(sat,L) :- label(_,L,_).
-item(sat,L,format("bdg_sat({})",(LS,()))) :- label(_,L,LS).
-key(global,(6,0)) :- rule(_).
-item(global,(6,0),format("bdg_sat :- {}.\n:- not bdg_sat.",(join(", ",L),())))
-  :- list(sat,L).
+text(global,(3,0),"%* BDG: (2) guess answer set candidates *%") :- header=1, idb(_).
+out(global,(3,P),format("{{ {} }}",(original(node(H)),()))) :- generic(P,H).
+body((global,(3,P)),1,format("bdg_dom({})",(V,()))) :- generic(P,H), var(H,V).
 
-% (12) every atom is justified
-key(global,(7,0)) :- header=1, idb(_).
-item(global,(7,0),"%* BDG: (12) every atom is justified *%") :- key(global,(7,0)).
-key(found(P),(0,0)) :- idb(P).
-item(found(P),(0,0),G) :- gen_atom(P,G).
-key(found(P),(1,L)) :- idb(P), rule(St), head_atom(St,H), pred(H,P), label(St,L,_).
-item(found((P,0)),(1,L),format("bdg_uf({})",(LS,()))) :-
-  key(found((P,0)),(1,L)), label(_,L,LS).
-item(found((P,N)),(1,L),format("bdg_uf({},{})",(LS,(VS,())))) :-
-  key(found((P,N)),(1,L)), label(_,L,LS), vars(N,VS).
-key(global,(8,P)) :- idb(P).
-item(global,(8,P),format(":- {}.",(join(", ",L),()))) :- list(found(P),L).
+% (6), (8) All rules are satisfied: sat :- sat_r1, ..., sat_rn.  :- not sat.
+text(global,(4,0),"%* BDG: (6), (8) all rules are satisfied *%") :- header=1, rule(_).
+out(global,(4,1),"bdg_sat") :- rule(_).
+body((global,(4,1)),L,format("bdg_sat({})",(LS,()))) :- label(_,L,LS).
+out(global,(4,2),none) :- rule(_).
+body((global,(4,2)),1,"not bdg_sat") :- rule(_).
 
-% show the predicates of the input, unless it has show statements
+% (12) Every true atom is justified: :- h(D), uf_r1(D), ..., uf_rm(D).
+% for the rules r1, ..., rm with head predicate h.
+text(global,(5,0),"%* BDG: (12) every atom is justified *%") :- header=1, idb(_).
+out(global,(5,P),none) :- generic(P,_).
+body((global,(5,P)),0,original(node(H))) :- generic(P,H).
+body((global,(5,P)),L,format("bdg_uf({}{})",(LS,(D,())))) :- generic(P,H),
+  head_args(H,D), rule(St), head_atom(St,H'), pred(H',P), label(St,L,LS).
+
+% Show the predicates of the input, unless it has show statements.
 show_stmt :- stmt(_,St,_), type(St,"show_signature").
 shown(P) :- idb(P).
 shown(P) :- edb(P).
-key(global,(9,P)) :- not show_stmt, shown(P).
-item(global,(9,P),format("#show {}/{}.",(Name,(@symbol_to_string(N),())))) :-
-  key(global,(9,P)), P = (Name,N).
-
-last(St) :- stmt(S,St,I), (S,I) = #max{ (S',I') : stmt(S',St',I') }.
-aspen(append(node(St),format("\n{}",(join("\n",L),())))) :-
-  last(St), rule(_), list(global,L).
+text(global,(6,P),format("#show {}/{}.",(Name,(@symbol_to_string(N),())))) :-
+  not show_stmt, shown(P), P = (Name,N).
