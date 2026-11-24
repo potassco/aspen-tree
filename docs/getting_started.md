@@ -140,8 +140,14 @@ print(tree.facts)  # the facts of the transformed source
   or prints it.
 - Syntax errors are raised as `aspen.tree.ParseError`, both in sources
   given to `parse()` and when the edits of a transformation introduce
-  them. Errors derived explicitly by meta-encodings via
-  `aspen(exception(N,E))` are raised as
-  `aspen.tree.TransformError`. After a ParseError, the state of the
-  `AspenTree` is unspecified, so users should start over with a new
-  one.
+  them. Its attribute `sources` names the sources with syntax errors: a
+  source that failed to parse is not added, and a source edited by a
+  transformation keeps its facts from before the edits, so remove it via
+  `remove_source()`. The other sources and their facts stay in sync, so
+  the tree can be used further.
+- Errors derived explicitly by meta-encodings via
+  `aspen(exception(N,E))` are raised as `aspen.tree.TransformError`.
+  After a TransformError, the state of the `AspenTree` is unspecified,
+  so users should start over with a new one.
+- `facts` gives the facts of all sources in their order, and
+  `source_facts(S)` those of source `S`.
