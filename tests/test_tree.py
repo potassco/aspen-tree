@@ -10,7 +10,13 @@ from pathlib import Path
 from clingo.symbol import Function, Number, String, parse_term
 
 from aspen.messages import cons_list_symb2py
-from aspen.tree import PARSER_LOGGER_NAME, AspenTree, TransformError, generic_util_path
+from aspen.tree import (
+    PARSER_LOGGER_NAME,
+    AspenTree,
+    ParseError,
+    TransformError,
+    generic_util_path,
+)
 from aspen.utils.testing import AspenTestCase
 from aspen.utils.tree_sitter_utils import get_node_at_path
 
@@ -621,17 +627,23 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             )
             self.assertEqual(re_reify.call_count, 1)
 
-    def test_transform_skip_final_re_reify_syntax_error(self) -> None:
-        """Test that syntax errors introduced by the final
-        transformation step are raised even when skipping
-        re-reification."""
-        self.assert_transform_raises(
-            message_regex=r"s\(0\):2:1: unexpected '\('\nb\(\.\n \^",
-            language=clingo_lang,
-            sources=["a.\nb."],
-            meta_string='aspen(replace(node(N), "b(")) :- leaf_text(N, "b").',
-            skip_final_re_reify=True,
-        )
+    def test_transform_syntax_error(self) -> None:
+        """Test that syntax errors introduced by the edits of a
+        transformation are raised as a ParseError, stating that, both
+        when re-reifying and when skipping re-reification."""
+        for skip in (False, True):
+            with self.subTest(skip=skip):
+                self.assert_transform_raises(
+                    message_regex=(
+                        r"^The edits of the transformation introduced syntax "
+                        r"errors:\ns\(0\):2:1: unexpected '\('\nb\(\.\n \^"
+                    ),
+                    language=clingo_lang,
+                    sources=["a.\nb."],
+                    meta_string='aspen(replace(node(N), "b(")) :- leaf_text(N, "b").',
+                    skip_final_re_reify=skip,
+                    exception=ParseError,
+                )
 
     def test_transform_bad_next_step(self) -> None:
         """Test that transformation raises error when multiple next
@@ -761,7 +773,7 @@ p(1
         already is the answer."""
         tree = AspenTree(default_language=clingo_lang)
         with self.assertRaisesRegex(
-            TransformError,
+            ParseError,
             r"s\(0\):1:6: missing '\.'\na :- b\n      \^",
         ):
             tree.parse("a :- b")
@@ -774,7 +786,7 @@ p(1
         immediately after parsing, like any other syntax error."""
         tree = AspenTree(default_language=clingo_lang)
         with self.assertRaisesRegex(
-            TransformError,
+            ParseError,
             (
                 r"s\(0\):1:9: unexpected 'a', expected one of: \{\n"
                 r"a :- #suma\{X : b\(X\)\} = 2\.\n"
@@ -790,7 +802,7 @@ p(1
         be noise, not a pointer to the mistake."""
         tree = AspenTree(default_language=clingo_lang)
         with self.assertRaisesRegex(
-            TransformError,
+            ParseError,
             r"s\(0\):1:3: unexpected ','\na\(1,,2\)\.\n   \^",
         ) as ctx:
             tree.parse("a(1,,2).")
@@ -803,7 +815,7 @@ p(1
         them in."""
         tree = AspenTree(default_language=clingo_lang)
         with self.assertRaisesRegex(
-            TransformError,
+            ParseError,
             (
                 r"s\(0\):1:9: unexpected 'a', expected one of: \{\n"
                 r"a :- #suma\{X : b\(X\)\} = 2\.\n"

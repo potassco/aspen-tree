@@ -174,13 +174,15 @@ class AspenTestCase(TestCaseWithRedirectedLogs):
         initial_program: tuple[str, Sequence[Symbol]] = ("base", ()),
         control_options: Optional[Sequence[str]] = None,
         skip_final_re_reify: bool = False,
+        exception: type[Exception] = TransformError,
     ) -> None:
-        """Assert that transformation raises error."""
+        """Assert that transformation raises an exception of the given
+        class (a TransformError by default)."""
         tree = AspenTree(default_language=language)
         if sources is not None:
             for s in sources:
                 tree.parse(s)
-        with self.assertRaisesRegex(TransformError, message_regex):
+        with self.assertRaisesRegex(exception, message_regex):
             tree.transform(
                 meta_files=meta_files,
                 meta_string=meta_string,

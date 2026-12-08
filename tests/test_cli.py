@@ -23,7 +23,7 @@ from aspen.cli import (
     cmd_transform,
     resolve_language,
 )
-from aspen.tree import TransformError
+from aspen.tree import ParseError
 from aspen.utils.log import TestCaseWithRedirectedLogs
 
 from .common import encoding_dir, spy_re_reify
@@ -371,7 +371,7 @@ class TestCmdReify(TestCaseWithRedirectedLogs):
             args = _reify_namespace(source=[str(source_path)])
             expected_path = re.escape(str(source_path.resolve()))
             with self.assertRaisesRegex(
-                TransformError, f"^{expected_path}:1:6: missing '\\.'"
+                ParseError, f"^{expected_path}:1:6: missing '\\.'"
             ):
                 cmd_reify(args)
 
@@ -383,7 +383,7 @@ class TestCmdReify(TestCaseWithRedirectedLogs):
         args = _reify_namespace(source=["-"])
         with patch.object(sys, "stdin") as mock_stdin:
             mock_stdin.buffer = io.BytesIO(b"a :- b")
-            with self.assertRaisesRegex(TransformError, r"^s\(0\):1:6: missing '\.'"):
+            with self.assertRaisesRegex(ParseError, r"^s\(0\):1:6: missing '\.'"):
                 cmd_reify(args)
 
     def test_cmd_reify_allow_syntax_errors(self) -> None:
@@ -420,7 +420,7 @@ class TestCmdTransform(TestCaseWithRedirectedLogs):
                 meta_file=[encoding_dir / "add_var.lp"],
                 program='add_var_to_atoms("X")',
             )
-            with self.assertRaisesRegex(TransformError, "missing '\\.'"):
+            with self.assertRaisesRegex(ParseError, "missing '\\.'"):
                 cmd_transform(args)
 
     def test_cmd_transform_allow_syntax_errors(self) -> None:

@@ -618,3 +618,41 @@ def format_syntax_error(
             head += f", expected one of: {', '.join(hint)}"
     span = format_node_span(node, source_bytes, encoding)
     return f"{source_str}:{start.row + 1}:{start.column}: {head}\n{span}"
+
+
+def syntax_error_nodes(tree: ts.Tree) -> list[ts.Node]:
+    """The ERROR and MISSING nodes of a parse tree. Every node of
+    tree-sitter records whether it contains syntax errors, so only the
+    subtrees containing them are visited, and a tree without syntax
+    errors is checked in constant time."""
+    error_nodes: list[ts.Node] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.is_error or node.is_missing:
+            error_nodes.append(node)
+        if node.has_error:
+            stack.extend(node.children)
+    return error_nodes
+
+
+def describe_change(change: Change) -> str:  # nocoverage
+    """Describe a change detected in a parse tree after re-parsing via
+    tree-sitter, for debug messages."""
+    old_siblings, new_siblings = change
+    old_range = (
+        (old_siblings[0].start_point, old_siblings[-1].end_point)
+        if old_siblings
+        else (None, None)
+    )
+    new_range = (
+        (new_siblings[0].start_point, new_siblings[-1].end_point)
+        if new_siblings
+        else (None, None)
+    )
+    return (
+        f"Processing change of siblings {old_siblings} in old tree that changed "
+        f"into siblings {new_siblings} in new tree, spanning range: "
+        f"{old_range[0]}, {old_range[1]} in old tree and {new_range[0]}, "
+        f"{new_range[1]} in new tree."
+    )

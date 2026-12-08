@@ -85,6 +85,22 @@ def _depth_below(node: ts.Node, ancestor: ts.Node) -> Optional[int]:
     return None
 
 
+def syntax_error_message(source: Source, error_nodes: list[ts.Node]) -> str:
+    """Describe the given ERROR/MISSING nodes of a source, sorted by
+    position."""
+    language = source.parser.language
+    assert language is not None
+    error_nodes = sorted(
+        error_nodes, key=lambda node: (node.start_point.row, node.start_point.column)
+    )
+    return "\n".join(
+        format_syntax_error(
+            node, source.source_bytes, source.encoding, language, source_str(source)
+        )
+        for node in error_nodes
+    )
+
+
 class NodeFormatter:
     """Renders templates and messages about nodes, using locate_node
     to find the source and tree-sitter node of a node(Id) symbol

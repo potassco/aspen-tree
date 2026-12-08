@@ -17,8 +17,14 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType, Tuple_
 
 import aspen
-from aspen.messages import SPAN_EDIT_KINDS, NodeFormatter, cons_list_symb2py, is_span
-from aspen.source import Source, StringEncoding, source_str
+from aspen.messages import (
+    SPAN_EDIT_KINDS,
+    NodeFormatter,
+    cons_list_symb2py,
+    is_span,
+    syntax_error_message,
+)
+from aspen.source import Source, StringEncoding
 from aspen.utils.include_resolver import resolve_meta_encoding_file, rewrite_includes
 from aspen.utils.log import get_clingo_logger, get_logger, get_ts_logger
 from aspen.utils.tree_sitter_utils import (
@@ -26,10 +32,11 @@ from aspen.utils.tree_sitter_utils import (
     calc_edit_range,
     calc_node_append_range,
     calc_node_prepend_range,
+    describe_change,
     edit_tree,
-    format_syntax_error,
     get_path_of_node,
     get_tree_changes,
+    syntax_error_nodes,
 )
 
 enable_python()
@@ -89,6 +96,20 @@ class TransformError(Exception):
     error."""
 
 
+class ParseError(Exception):
+    """Exception raised when a source has syntax errors, when it is
+    parsed, or after the edits of a transformation. The sources with
+    syntax errors are given by the attribute sources: a source that
+    failed to parse is not added, and a source edited by a
+    transformation keeps its facts from before the edits, so that it
+    should be removed via AspenTree.remove_source(). The other sources
+    and their facts are kept in sync."""
+
+    def __init__(self, message: str, sources: Sequence[Symbol]):
+        super().__init__(message)
+        self.sources = list(sources)
+
+
 def id_counter(start: int = 0, step: int = 1) -> Generator[Symbol, None, None]:
     """Simple infinite generator that yields clingo Numbers, starting
     from start, with increment given by step."""
@@ -124,13 +145,17 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self.default_language = default_language
         self.default_encoding = default_encoding
         self.raise_syntax_errors = raise_syntax_errors
-        self._facts: List[Symbol] = []
+        # the facts of each source, in the order of the sources
+        self._source_facts: dict[Symbol, list[Symbol]] = {}
         self._facts_outdated = False
         self.next_transform_program: Optional[tuple[str, Sequence[Symbol]]] = None
         self.textio_symbols = {} if textio_symbols is None else textio_symbols
         self._id_generator = id_counter() if id_generator is None else id_generator
         self._node_id2source_path: dict[Symbol, Symbol] = {}
         self._pending_source_changes: dict[Symbol, list[Change]] = {}
+        # the syntax errors introduced by the current transformation
+        # step, by source, raised once the other sources are re-reified
+        self._edit_syntax_errors: dict[Symbol, list[ts.Node]] = {}
         self._skip_final_re_reify = False
         # the sources as they were at the start of the current
         # transformation step, for templates inserting original text
@@ -139,25 +164,40 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
 
     @property
     def facts(self) -> List[Symbol]:
-        """The fact representation of the sources.
+        """The fact representation of the sources, in the order of the
+        sources.
 
         If re-reification was skipped after the last step of a
         transformation (see the skip_final_re_reify option of
         transform()), the sources are reified anew on first access.
         """
+        self._update_outdated_facts()
+        return [fact for facts in self._source_facts.values() for fact in facts]
+
+    def source_facts(self, source: Symbol) -> List[Symbol]:
+        """The facts representing the given source."""
+        self._update_outdated_facts()
+        return list(self._source_facts[source])
+
+    def _update_outdated_facts(self) -> None:
         if self._facts_outdated:
             logger.info("Reifying all sources, as their facts are outdated.")
             self._node_id2source_path = {}
-            self._facts = []
-            for source in self.sources.values():
-                self._facts.extend(self._reify_source(source))
+            self._source_facts = {
+                symb: self._reify_source(source) for symb, source in self.sources.items()
+            }
             self._facts_outdated = False
-        return self._facts
 
-    @facts.setter
-    def facts(self, facts: List[Symbol]) -> None:
-        self._facts = facts
-        self._facts_outdated = False
+    def remove_source(self, source: Symbol) -> None:
+        """Remove the given source and its facts, e.g. a source with
+        syntax errors introduced by a transformation (see ParseError)."""
+        del self.sources[source]
+        self._source_facts.pop(source, None)
+        self._node_id2source_path = {
+            node: path
+            for node, path in self._node_id2source_path.items()
+            if path.arguments[0] != source
+        }
 
     def _path_symb2py(self, path_symb: Symbol) -> list[int]:
         """Convert path expression from symbolic to list form."""
@@ -283,8 +323,17 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         processed_source = Source(
             identifier, source_bytes, path, encoding, parser, tree, destination
         )
+        # syntax errors are checked before adding the source, so that
+        # no source is added if they are raised
+        if self.raise_syntax_errors:
+            error_nodes = syntax_error_nodes(tree)
+            if error_nodes:
+                raise ParseError(
+                    syntax_error_message(processed_source, error_nodes),
+                    [identifier],
+                )
         self.sources[identifier] = processed_source
-        self.facts.extend(self._reify_source(processed_source))
+        self._source_facts[identifier] = self._reify_source(processed_source)
         return identifier
 
     def _reify_source(self, source: Source) -> list[Symbol]:
@@ -351,23 +400,16 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         """Reify tree-sitter subtree with input root node into a list of facts.
 
         The first element of this list is guarenteed to be the node/1
-        fact corresponding to the root of the subtree.
-
-        Collects any ERROR/MISSING nodes found while walking the
-        subtree, and - when self.raise_syntax_errors is set (the
-        default) - raises a TransformError for them immediately after
-        reification, rather than waiting for a transformation to
-        query for them.
+        fact corresponding to the root of the subtree. Syntax errors
+        are checked before reification (see syntax_error_nodes), and
+        reified as error/1 and missing/1 facts if they are allowed.
         """
         subtree_root_id = next(self._id_generator)
         stack: list[tuple[Symbol, ts.Node]] = [(subtree_root_id, subtree_root_node)]
         facts: list[Symbol] = []
-        syntax_error_nodes: list[ts.Node] = []
         while len(stack) > 0:
             parent_id, parent = stack.pop()
             facts.extend(self._reify_node_attrs(parent, parent_id, source.encoding))
-            if parent.is_error or parent.is_missing:
-                syntax_error_nodes.append(parent)
             prev_child_id: Optional[Symbol] = None
             for idx, child in enumerate(parent.children):
                 child_id = next(self._id_generator)
@@ -383,45 +425,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                     facts.append(Function("field", [child_id, String(field_name)]))
                 prev_child_id = child_id
                 stack.append((child_id, child))
-        if self.raise_syntax_errors and syntax_error_nodes:
-            self._raise_syntax_errors(source, syntax_error_nodes)
         return facts
-
-    def _raise_syntax_errors(
-        self, source: Source, syntax_error_nodes: list[ts.Node]
-    ) -> None:
-        """Raise a TransformError describing the given ERROR/MISSING
-        nodes of a source, sorted by position."""
-        language = source.parser.language
-        assert language is not None
-        syntax_error_nodes.sort(
-            key=lambda node: (node.start_point.row, node.start_point.column)
-        )
-        source_name = source_str(source)
-        messages = [
-            format_syntax_error(
-                node, source.source_bytes, source.encoding, language, source_name
-            )
-            for node in syntax_error_nodes
-        ]
-        raise TransformError("\n".join(messages))
-
-    def _check_syntax_errors(self, source: Source) -> None:
-        """Raise a TransformError if the current parse tree of the
-        source contains ERROR/MISSING nodes, and raise_syntax_errors
-        is set. Only descends into subtrees containing errors."""
-        if not self.raise_syntax_errors:
-            return
-        syntax_error_nodes: list[ts.Node] = []
-        stack = [source.tree.root_node]
-        while stack:
-            node = stack.pop()
-            if node.is_error or node.is_missing:
-                syntax_error_nodes.append(node)
-            if node.has_error:
-                stack.extend(node.children)
-        if syntax_error_nodes:
-            self._raise_syntax_errors(source, syntax_error_nodes)
 
     def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> list[Symbol]:
         """Reify tree-sitter tree into a set of facts."""
@@ -530,6 +534,20 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 if self._pending_source_changes:
                     self._re_reify_changed_subtrees(self._pending_source_changes, control)
                     self._pending_source_changes = {}
+                if self._edit_syntax_errors:
+                    self._raise_edit_syntax_errors()
+
+    def _raise_edit_syntax_errors(self) -> None:
+        """Raise a ParseError for the syntax errors introduced by the
+        edits of the current transformation step."""
+        errors, self._edit_syntax_errors = self._edit_syntax_errors, {}
+        self.next_transform_program = None
+        sources = [symb for symb in self.sources if symb in errors]
+        messages = ["The edits of the transformation introduced syntax errors:"]
+        messages.extend(
+            syntax_error_message(self.sources[symb], errors[symb]) for symb in sources
+        )
+        raise ParseError("\n".join(messages), sources)
 
     def _on_transform_model(  # pylint: disable=too-many-branches,too-many-statements
         self, model: Model
@@ -718,15 +736,29 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
 
         sorted_edit_symbols = self._topological_sort_edits(edit_symbols, deps)
         edited_sources.update(self._edit_sources_from_symbs(sorted_edit_symbols))
-        if self._skip_final_re_reify and self.next_transform_program is None:
-            self._reparse_sources(edited_sources, compute_changes=False)
+        self._reparse_edited_sources(edited_sources)
+        return False
+
+    def _reparse_edited_sources(self, edited_sources: set[Symbol]) -> None:
+        """Re-parse the edited sources, and record the changes of those
+        without syntax errors for re-reification (unless skipped), and
+        the syntax errors of the others, which are raised once the
+        others are re-reified (see transform())."""
+        skip_re_reify = self._skip_final_re_reify and self.next_transform_program is None
+        source_changes = self._reparse_sources(
+            edited_sources, compute_changes=not skip_re_reify
+        )
+        if self.raise_syntax_errors:
             for source_symb in edited_sources:
-                self._check_syntax_errors(self.sources[source_symb])
+                error_nodes = syntax_error_nodes(self.sources[source_symb].tree)
+                if error_nodes:
+                    self._edit_syntax_errors[source_symb] = error_nodes
+                    source_changes.pop(source_symb, None)
+        if skip_re_reify:
             if edited_sources:
                 self._facts_outdated = True
         else:
-            self._pending_source_changes = self._reparse_sources(edited_sources)
-        return False
+            self._pending_source_changes = source_changes
 
     def _topological_sort_edits(
         self, edit_symbols: Sequence[Symbol], deps: dict[Symbol, List[Symbol]]
@@ -927,39 +959,6 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 source_changes[source_symb] = get_tree_changes(old_tree, new_tree)
         return source_changes
 
-    def _log_change(self, change: Change) -> None:  # nocoverage
-        """Log change that was detected in parse tree after re-parsing via tree-sitter."""
-        old_range: tuple[Optional[ts.Point], Optional[ts.Point]]
-        new_range: tuple[Optional[ts.Point], Optional[ts.Point]]
-        old_siblings, new_siblings = change
-        if len(old_siblings) > 0:
-            old_range = (
-                old_siblings[0].start_point,
-                old_siblings[-1].end_point,
-            )
-        else:
-            old_range = (None, None)
-        if len(new_siblings) > 0:
-            new_range = (
-                new_siblings[0].start_point,
-                new_siblings[-1].end_point,
-            )
-        else:
-            new_range = (None, None)
-        logger.debug(
-            (
-                "Processing change of siblings %s in old tree that changed "
-                "into siblings %s in new tree, spanning range: %s, %s in "
-                "old tree and %s, %s in new tree."
-            ),
-            old_siblings,
-            new_siblings,
-            old_range[0],
-            old_range[1],
-            new_range[0],
-            new_range[1],
-        )
-
     def _re_reify_changed_subtrees(
         self,
         source_changes: dict[Symbol, list[Change]],
@@ -975,12 +974,11 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
 
         """
         query2new_siblings: dict[Symbol, list[ts.Node]] = {}
-        new_facts: list[Symbol] = []
         for source_symb, changes in source_changes.items():
             for change in changes:
                 old_siblings, new_siblings = change
                 if logger.isEnabledFor(logging.DEBUG):  # nocoverage
-                    self._log_change(change)
+                    logger.debug("%s", describe_change(change))
                 if len(old_siblings) > 0:
                     first_old_sib_path = self._node2path_symb(old_siblings[0])
                     query = Function(
@@ -1006,14 +1004,17 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         for atom in symbolic_atoms.by_signature("_aspen_re_reify_error", 2):  # nocoverage
             msg, query = atom.symbol.arguments
             raise RuntimeError(f"Re-reification query {query} failed: {msg.string}.")
-        delete_facts: set[Symbol] = set()
+        # the facts to delete and add, by source (the first argument
+        # of the queries)
+        delete_facts: defaultdict[Symbol, set[Symbol]] = defaultdict(set)
+        new_facts: defaultdict[Symbol, list[Symbol]] = defaultdict(list)
         query2_related_dict: defaultdict[Symbol, dict[str, Symbol]] = defaultdict(dict)
         for atom in symbolic_atoms.by_signature("_aspen_re_reify_return", 2):
             query, ret_value = atom.symbol.arguments
             name = ret_value.name
             (arg,) = ret_value.arguments
             if name == "delete":
-                delete_facts.add(arg)
+                delete_facts[query.arguments[0]].add(arg)
             else:
                 query2_related_dict[query][name] = arg
         for query, siblings in query2new_siblings.items():
@@ -1027,18 +1028,30 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             source_symb = query.arguments[0]
             source = self.sources[source_symb]
             facts = self._reify_changed_siblings(source, siblings, **kwargs)
-            new_facts.extend(facts)
+            new_facts[source_symb].extend(facts)
+        for source_symb in source_changes:
+            self._update_source_facts(
+                source_symb, delete_facts[source_symb], new_facts[source_symb]
+            )
+
+    def _update_source_facts(
+        self, source: Symbol, delete: set[Symbol], new_facts: list[Symbol]
+    ) -> None:
+        """Delete and add facts of a source after re-reification."""
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
-                "Deleting following obsolete facts before adding new facts: %s",
-                " ".join([str(s) + "." for s in delete_facts]),
+                "Deleting obsolete facts of source %s: %s",
+                source,
+                " ".join([str(s) + "." for s in delete]),
             )
             logger.debug(
-                "Adding following new facts from re-reification(s): %s",
+                "Adding new facts of source %s: %s",
+                source,
                 " ".join([str(s) + "." for s in new_facts]),
             )
-        self.facts = [f for f in self.facts if f not in delete_facts]
-        self.facts.extend(new_facts)
+        facts = [f for f in self._source_facts[source] if f not in delete]
+        facts.extend(new_facts)
+        self._source_facts[source] = facts
 
     def _reify_changed_siblings(
         self,

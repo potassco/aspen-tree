@@ -12,7 +12,7 @@ from typing import Optional, Sequence
 import tree_sitter as ts
 from clingo.symbol import Symbol, SymbolType, parse_term
 
-from aspen.tree import AspenTree, SourceInput, TransformError
+from aspen.tree import AspenTree, ParseError, SourceInput, TransformError
 
 __all__ = ["cmd_reify", "cmd_transform", "resolve_language"]
 
@@ -211,4 +211,4 @@ def cmd_transform(args: Namespace) -> None:
 # cmd_transform (and what they call) can actually raise for bad input,
 # which includes the RuntimeError clingo raises for meta-encodings that
 # fail to parse or ground (after logging the reason)
-CLI_ERRORS = (ValueError, OSError, RuntimeError, TransformError)
+CLI_ERRORS = (ValueError, OSError, RuntimeError, ParseError, TransformError)
