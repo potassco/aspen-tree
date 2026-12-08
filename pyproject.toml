@@ -25,15 +25,17 @@ lint_pylint = ["pylint", "aspen-tree-5[test]"]
 typecheck = [
     "types-setuptools",
     "mypy",
-    "tree-sitter-clingo",
-    "tree-sitter-metasp",
-    "tree-sitter-aspcore2"
+    "tree-sitter-clingo==1.0.7",
+    "tree-sitter-metasp==1.0.5",
+    "tree-sitter-aspcore2==1.0.2"
 ]
+# the grammars are pinned, as tests check the exact parse trees and syntax
+# errors, which change between grammar releases
 test = [
     "coverage[toml]",
-    "tree-sitter-clingo",
-    "tree-sitter-metasp",
-    "tree-sitter-aspcore2"
+    "tree-sitter-clingo==1.0.7",
+    "tree-sitter-metasp==1.0.5",
+    "tree-sitter-aspcore2==1.0.2"
     ]
 doc = ["mkdocs", "mkdocs-material", "mkdocstrings[python]", "mkdoclingo"]
 lsp = ["python-lsp-server", "rope", "pylsp-mypy", "pylsp-rope", "python-lsp-black"]
