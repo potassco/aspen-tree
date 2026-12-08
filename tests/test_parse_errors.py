@@ -100,19 +100,22 @@ class TestParseErrors(TestCaseWithRedirectedLogs):
 
     def test_facts_in_source_order(self) -> None:
         """Test that the facts are those of the sources, in their order,
-        and that removing a source removes its facts and the paths of
-        its nodes."""
+        and that removing a source removes its facts, so that its nodes
+        are no longer found."""
         tree = AspenTree(default_language=clingo_lang)
         tree.parse("a.")
         tree.parse("b.")
         self.assertEqual(tree.facts, tree.source_facts(S0) + tree.source_facts(S1))
-        # the transformation queries the paths of the replaced nodes
         tree.transform(
             meta_string=REPLACE.format(s="s(0)", x="a", t="c")
             + REPLACE.format(s="s(1)", x="b", t="d")
         )
+        s0_node = next(f for f in tree.source_facts(S0) if f.match("node", 1))
         tree.remove_source(S0)
         self.assertEqual(tree.facts, tree.source_facts(S1))
-        node_paths = tree._node_id2source_path  # pylint: disable=protected-access
-        self.assertTrue(node_paths)
-        self.assertTrue(all(path.arguments[0] == S1 for path in node_paths.values()))
+        # pylint: disable=protected-access
+        self.assertIsNone(tree._locate_node(s0_node))
+        s1_node = next(f for f in tree.source_facts(S1) if f.match("node", 1))
+        located = tree._locate_node(s1_node)
+        assert located is not None
+        self.assertIs(located[0], tree.sources[S1])

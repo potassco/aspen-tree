@@ -131,8 +131,8 @@ class NodeFormatter:
         """Key to sort node(Id) (and span) symbols by their position in
         the sources."""
         located = self._locate_ends(node_symb)
-        # symbols that are not node identifiers are reported as
-        # errors of the path_of_node query before this is reached
+        # references to symbols that are not node identifiers are
+        # reported as exceptions (see edit.lp) before this is reached
         assert located is not None
         source, first, _ = located
         return str(source.id), first.start_byte

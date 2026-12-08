@@ -104,6 +104,10 @@ class SourceFacts:
         self._facts: dict[int, None] = {}
         self.nodes: dict[int, NodeFacts] = {}
         self.root: Optional[int] = None
+        # the positions of the children of parents, computed when a
+        # path through the parent is first needed, and dropped when
+        # its children change
+        self._positions: dict[int, dict[int, int]] = {}
 
     def __iter__(self) -> Iterator[Symbol]:
         return map(Symbol, self._facts)
@@ -264,6 +268,23 @@ class SourceFacts:
             node = self.nodes[node].children[idx]
         return node
 
+    def path_of(self, node: int) -> list[int]:
+        """The child indices leading from the root to the node with the
+        given raw identifier."""
+        nodes, positions = self.nodes, self._positions
+        path: list[int] = []
+        parent = nodes[node].parent
+        while parent is not None:
+            parent_positions = positions.get(parent)
+            if parent_positions is None:
+                parent_positions = positions[parent] = {
+                    child: idx for idx, child in enumerate(nodes[parent].children)
+                }
+            path.append(parent_positions[node])
+            node, parent = parent, nodes[parent].parent
+        path.reverse()
+        return path
+
     def replace_children(
         self,
         parent: int,
@@ -303,6 +324,7 @@ class SourceFacts:
         if prev_sibling is not None and next_sibling is not None:
             self._set_next_sibling(prev_sibling, next_sibling)
         children[start:end] = new_ids
+        self._positions.pop(parent, None)
 
     def _add_node_fact(self, node_facts: NodeFacts, fact: int) -> None:
         self._facts[fact] = None
@@ -322,7 +344,9 @@ class SourceFacts:
     def _remove_subtrees(self, roots: list[int]) -> None:
         stack = list(roots)
         while stack:
-            node_facts = self.nodes.pop(stack.pop())
+            node = stack.pop()
+            node_facts = self.nodes.pop(node)
+            self._positions.pop(node, None)
             for fact in node_facts.facts:
                 del self._facts[fact]
             if node_facts.next_sibling is not None:

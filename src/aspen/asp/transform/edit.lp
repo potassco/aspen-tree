@@ -1,4 +1,5 @@
-#include "@aspen/generic/queries/path_of_node.lp".
+% kept for encodings that use child_index/2 without including it
+#include "@aspen/generic/derived_predicates/child_index.lp".
 
 #script (python)
 
@@ -9,9 +10,9 @@ def symbol_to_string(symbol: Symbol) -> String:
 
 #end.
 
-% This encoding orders the edits derived by a meta-encoding, and
-% queries the paths of the nodes they refer to, so that aspen can find
-% them in the sources. Its helper predicates start with _aspen, and
+% This encoding orders the edits derived by a meta-encoding, and checks
+% that the nodes they refer to exist; aspen finds them in the sources
+% via its index of the facts. Its helper predicates start with _aspen, and
 % are not terms of aspen/1, so that the grounder can estimate the
 % sizes of their joins separately.
 
@@ -58,8 +59,10 @@ _aspen_ends(span(node(N), node(M)), N, M) :- _aspen_ref(span(node(N), node(M))).
 _aspen_covers(R, N) :- _aspen_ends(R, N, _).
 _aspen_covers(R, X') :- _aspen_covers(R, X), _aspen_ends(R, _, M), X != M, next_sibling(X, X').
 
-% aspen locates references by the paths of their first and last nodes
-aspen(query(path_of_node((N;M)))) :- _aspen_ends(_, N, M).
+% references must be to nodes
+aspen(exception(format("Expected a node identifier, found {}.",
+                       (@symbol_to_string(X), ())))) :-
+  _aspen_ends(_, N, M), X=(N;M), not node(X).
 
 % Ordering: aspen(comes_before(E1, E2)) means that edit E1 must be
 % applied before edit E2 for the text of E2 to be correct.

@@ -17,14 +17,8 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
-from aspen.fact_index import SourceFacts
-from aspen.messages import (
-    SPAN_EDIT_KINDS,
-    NodeFormatter,
-    cons_list_symb2py,
-    is_span,
-    syntax_error_message,
-)
+from aspen.fact_index import SourceFacts, raw_symbol
+from aspen.messages import SPAN_EDIT_KINDS, NodeFormatter, is_span, syntax_error_message
 from aspen.source import Source, StringEncoding
 from aspen.utils.include_resolver import resolve_meta_encoding_file, rewrite_includes
 from aspen.utils.log import get_clingo_logger, get_logger, get_ts_logger
@@ -151,7 +145,6 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self.next_transform_program: Optional[tuple[str, Sequence[Symbol]]] = None
         self.textio_symbols = {} if textio_symbols is None else textio_symbols
         self._id_generator = id_counter() if id_generator is None else id_generator
-        self._node_id2source_path: dict[Symbol, Symbol] = {}
         self._pending_source_changes: dict[Symbol, list[Change]] = {}
         # the syntax errors introduced by the current transformation
         # step, by source, raised once the other sources are re-reified
@@ -182,7 +175,6 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     def _update_outdated_facts(self) -> None:
         if self._facts_outdated:
             logger.info("Reifying all sources, as their facts are outdated.")
-            self._node_id2source_path = {}
             self._source_facts = {
                 symb: self._reify_source(source) for symb, source in self.sources.items()
             }
@@ -193,72 +185,52 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         syntax errors introduced by a transformation (see ParseError)."""
         del self.sources[source]
         self._source_facts.pop(source, None)
-        self._node_id2source_path = {
-            node: path
-            for node, path in self._node_id2source_path.items()
-            if path.arguments[0] != source
-        }
 
-    def _path_symb2py(self, path_symb: Symbol) -> list[int]:
-        """Convert path expression from symbolic to list form."""
-        try:
-            indices = cons_list_symb2py(path_symb)
-        except ValueError as exc:
-            raise ValueError(f"Malformed path symbol: {path_symb}.") from exc
-        if any(idx.type != SymbolType.Number for idx in indices):
-            raise ValueError(f"Malformed path symbol: {path_symb}.")
-        return [idx.number for idx in indices]
+    def _node_path(self, node_symb: Symbol) -> Optional[tuple[Symbol, list[int]]]:
+        """The source of the node with the given node(Id) symbol, and
+        the child indices leading from the root of its tree to it, or
+        None if it is not the identifier of a node. They are looked up
+        in the fact index, which reflects the trees as they were at the
+        start of the current transformation step."""
+        if not node_symb.match("node", 1):
+            return None
+        self._update_outdated_facts()
+        node = raw_symbol(node_symb.arguments[0])
+        for source_symb, facts in self._source_facts.items():
+            if node in facts.nodes:
+                return source_symb, facts.path_of(node)
+        return None
 
-    def _source_path_symb2ts(
-        self,
-        source_path_symb: Symbol,
-        sources: Optional[dict[Symbol, Source]] = None,
-    ) -> tuple[Source, ts.Node]:
-        """Retrieve tree-sitter node from node identifier symbol, from
-        the given sources (by default, the current ones)."""
-        source_symb, path_symb = (
-            source_path_symb.arguments[0],
-            source_path_symb.arguments[1],
-        )
-        logger.debug(
-            "Retrieving node from tree of source %s at path %s.", source_symb, path_symb
-        )
-        path_list = self._path_symb2py(path_symb)
-        if sources is None:
-            sources = self.sources
-        try:
-            source = sources[source_symb]
-        except KeyError as exc:
-            raise ValueError(f"Unknown source symbol: {source_symb}.") from exc
-        tree = source.tree
-        node = tree.root_node
-        for idx in path_list:
-            try:
-                tmp_node = node.child(idx)
-                if tmp_node is None:  # nocoverage
-                    raise ValueError(f"No node found in tree at path: {path_symb}.")
-            except IndexError as exc:
-                raise ValueError(f"No node found in tree at path: {path_symb}.") from exc
-            node = tmp_node
+    def _locate_in(
+        self, node_symb: Symbol, sources: dict[Symbol, Source]
+    ) -> Optional[tuple[Source, ts.Node]]:
+        """Retrieve source and tree-sitter node of a node(Id) symbol
+        from the given sources, or None if it is not the identifier of
+        a node."""
+        located = self._node_path(node_symb)
+        if located is None:
+            return None
+        source_symb, path = located
+        source = sources[source_symb]
+        node = source.tree.root_node
+        for idx in path:
+            child = node.child(idx)
+            if child is None:  # nocoverage
+                raise ValueError(f"No node found in tree at path {path} of {node_symb}.")
+            node = child
         return source, node
 
     def _locate_node(self, node_symb: Symbol) -> Optional[tuple[Source, ts.Node]]:
         """Retrieve source and tree-sitter node of a node(Id) symbol,
         or None if it is not the identifier of a node."""
-        source_path = self._node_id2source_path.get(node_symb)
-        if source_path is None:
-            return None
-        return self._source_path_symb2ts(source_path)
+        return self._locate_in(node_symb, self.sources)
 
     def _locate_original_node(
         self, node_symb: Symbol
     ) -> Optional[tuple[Source, ts.Node]]:
         """Like _locate_node, but retrieves the node from the sources
         as they were at the start of the current transformation step."""
-        source_path = self._node_id2source_path.get(node_symb)
-        if source_path is None:
-            return None
-        return self._source_path_symb2ts(source_path, self._original_sources)
+        return self._locate_in(node_symb, self._original_sources)
 
     def parse(
         self,
@@ -593,8 +565,8 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             text = self._formatter.template_symb2str(text_symb)
             error_msgs.append(self._formatter.node_message(node_symb, text))
 
-        # Logs, prints and exceptions may refer to nodes, so they are
-        # processed (in order) after the paths of all nodes are recorded.
+        # Logs, prints and exceptions are processed (in order) after all
+        # symbols of the model are collected.
         deferred: list[tuple[Callable[[Symbol], None], Symbol]] = []
         for symb in model.symbols(terms=True):
             # accessing the attributes of a symbol is costly (relatively
@@ -632,11 +604,6 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 deferred.append((_process_exception_no_loc, arg))
             elif arg_arity == 2 and arg_name == "exception":
                 deferred.append((_process_exception_with_loc, arg))
-            elif arg_arity == 2 and arg_name == "return":
-                query = arg_args[0]
-                if query.match("path_of_node", 1):
-                    node_symb = Function("node", query.arguments)
-                    self._node_id2source_path[node_symb] = arg_args[1]
         for action, symb in deferred:
             action(symb)
         if len(next_transform_symbols) > 1:

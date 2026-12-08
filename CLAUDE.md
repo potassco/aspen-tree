@@ -59,7 +59,8 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   model in `_on_transform_model`. The model's `aspen(...)` atoms drive
   everything: `replace/append/prepend/delete` edits, `log`, `print`,
   `exception`, and `next_program(...)` which schedules another step. `edit.lp`
-  orders edits and computes node paths so Python can locate nodes; templates
+  orders edits and checks that referenced nodes exist; Python locates nodes via
+  the fact index (`SourceFacts.path_of`, then a walk down the tree); templates
   (`format`, `join`, `original(node(N))`, `mutate(B, E)`, spans
   `span(node(N), node(M))`) are rendered by `messages.NodeFormatter`.
 - **Incremental re-reification**: after edits, sources are reparsed and
@@ -70,9 +71,8 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   the change's old-tree path. For speed, `SourceFacts` creates and stores facts
   as raw clingo symbols (ints) via clingo's private cffi layer
   (`clingo._internal`), inlines fact creation, and pauses the cyclic GC while
-  reifying. Node ids come from `id_counter`; `_node_id2source_path` maps node
-  ids to (source, path). `skip_final_re_reify` skips re-reifying after the last
-  step.
+  reifying. Node ids come from `id_counter`. `skip_final_re_reify` skips
+  re-reifying after the last step.
 - **Errors**: `ParseError` (syntax errors, with `.sources` naming the broken
   sources; `remove_source()` makes the tree usable again) and `TransformError`
   (bad edits, cycles, `aspen(exception(...))`). Syntax errors are raised by

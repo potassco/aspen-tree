@@ -26,21 +26,6 @@ from .common import clingo_lang, encoding_dir, input_dir, output_dir, spy_re_rei
 class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
     """Test suite for AspenTree class."""
 
-    def test_path2py(self) -> None:
-        """Test conversion of symbolic path to python list"""
-        tree = AspenTree(default_language=clingo_lang)
-        good_path = parse_term("(1, (2, ()))")
-        self.assertListEqual(
-            tree._path_symb2py(good_path), [1, 2]  # pylint: disable=protected-access
-        )
-        inverted_path = parse_term("(((), 2), 1)")
-        re_str = r"Malformed path symbol"
-        with self.assertRaisesRegex(ValueError, re_str):
-            tree._path_symb2py(inverted_path)  # pylint: disable=protected-access
-        bad_element_path = parse_term("(a, (b, ()))")
-        with self.assertRaisesRegex(ValueError, re_str):
-            tree._path_symb2py(bad_element_path)  # pylint: disable=protected-access
-
     def test_conslist2pylist(self) -> None:
         """Test conversion of symbolic cons list to python list"""
         good_path = parse_term("(1, (2, ()))")
@@ -59,32 +44,30 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             const_py_list,
         )
 
-    def test_source_path_symb2ts(self) -> None:
-        """Test conversion of node id to tree sitter tree node."""
+    def test_locate_node(self) -> None:
+        """Test that nodes are located in the trees of their sources via
+        the fact index, and that other symbols are not."""
         tree = AspenTree(default_language=clingo_lang)
+        tree.parse("a.")
         source_id = parse_term("test(42)")
-        tree.parse("a.", identifier=source_id)
-        source_path_syb = parse_term("(test(42), (0, ( 0, ())))")
-        source, node = tree._source_path_symb2ts(  # pylint: disable=protected-access
-            source_path_syb
-        )
-        expected_source = tree.sources[source_id]
-        self.assertEqual(source, expected_source)
+        tree.parse("b :- c.", identifier=source_id)
+        # pylint: disable=protected-access
+        leaf_ids = {
+            f.arguments[1].string: f.arguments[0]
+            for f in tree.source_facts(source_id)
+            if f.match("leaf_text", 2)
+        }
+        located = tree._locate_node(Function("node", [leaf_ids["c"]]))
+        assert located is not None
+        source, node = located
+        self.assertIs(source, tree.sources[source_id])
         expected_node = get_node_at_path(
-            tree.sources[source_id].tree, [0, 0], reverse=True
+            tree.sources[source_id].tree, [0, 2, 0, 0, 0], reverse=True
         )
+        self.assertEqual(node.text, b"c")
         self.assertEqual(node, expected_node)
-        unknown_source_node_id = parse_term("(foo(41),())")
-        with self.assertRaisesRegex(ValueError, r"Unknown source symbol."):
-            tree._source_path_symb2ts(  # pylint: disable=protected-access
-                unknown_source_node_id
-            )
-        non_existent_path_node_id = parse_term("(test(42),(2, (0, ())))")
-        regex_str = r"No node found in tree at path"
-        with self.assertRaisesRegex(ValueError, regex_str):
-            tree._source_path_symb2ts(  # pylint: disable=protected-access
-                non_existent_path_node_id
-            )
+        self.assertIsNone(tree._locate_node(Function("node", [Number(999)])))
+        self.assertIsNone(tree._locate_node(Function("foo", [Number(0)])))
 
     def test_parse_strings(self) -> None:
         """Test parsing of input strings."""
@@ -294,9 +277,7 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
         node identifier is reported along with the symbol."""
         self.assert_transform_raises(
             message_regex=(
-                r"^node\(999\): bad\n"
-                r"Expected a node identifier as input for path_of_node query, "
-                r"found 999\.$"
+                r"^node\(999\): bad\n" r"Expected a node identifier, found 999\.$"
             ),
             language=clingo_lang,
             sources=["a."],
