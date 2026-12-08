@@ -64,9 +64,15 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   `span(node(N), node(M))`) are rendered by `messages.NodeFormatter`.
 - **Incremental re-reification**: after edits, sources are reparsed and
   `tree_sitter_utils.get_tree_changes` diffs old/new trees so only changed
-  subtrees are re-reified (`_re_reify_changed_subtrees`). Node ids come from
-  `id_counter`; `_node_id2source_path` maps node ids to (source, path).
-  `skip_final_re_reify` skips re-reifying after the last step.
+  subtrees are re-reified (`_re_reify_changed_subtrees`). Each source's facts
+  are a `fact_index.SourceFacts`, which indexes them by node (children, parent,
+  next-sibling fact) so the facts of a changed subtree are found by following
+  the change's old-tree path. For speed, `SourceFacts` creates and stores facts
+  as raw clingo symbols (ints) via clingo's private cffi layer
+  (`clingo._internal`), inlines fact creation, and pauses the cyclic GC while
+  reifying. Node ids come from `id_counter`; `_node_id2source_path` maps node
+  ids to (source, path). `skip_final_re_reify` skips re-reifying after the last
+  step.
 - **Errors**: `ParseError` (syntax errors, with `.sources` naming the broken
   sources; `remove_source()` makes the tree usable again) and `TransformError`
   (bad edits, cycles, `aspen(exception(...))`). Syntax errors are raised by

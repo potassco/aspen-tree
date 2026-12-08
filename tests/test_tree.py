@@ -59,15 +59,6 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             const_py_list,
         )
 
-    def test_node2path_symb(self) -> None:
-        """Test calculation of path symbol of a tree sitter node."""
-        tree = AspenTree(default_language=clingo_lang)
-        source = tree.parse("a(1).")
-        node = get_node_at_path(tree.sources[source].tree, [0, 0, 0, 2], reverse=True)
-        expected_path_symb = parse_term("(0, (0, (0, (2, ()))))")
-        path_symb = tree._node2path_symb(node)  # pylint: disable=protected-access
-        self.assertEqual(path_symb, expected_path_symb)
-
     def test_source_path_symb2ts(self) -> None:
         """Test conversion of node id to tree sitter tree node."""
         tree = AspenTree(default_language=clingo_lang)

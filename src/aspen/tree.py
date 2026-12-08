@@ -14,9 +14,10 @@ import tree_sitter as ts
 from clingo.control import Control
 from clingo.script import enable_python
 from clingo.solving import Model
-from clingo.symbol import Function, Number, String, Symbol, SymbolType, Tuple_
+from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
+from aspen.fact_index import SourceFacts
 from aspen.messages import (
     SPAN_EDIT_KINDS,
     NodeFormatter,
@@ -34,7 +35,6 @@ from aspen.utils.tree_sitter_utils import (
     calc_node_prepend_range,
     describe_change,
     edit_tree,
-    get_path_of_node,
     get_tree_changes,
     syntax_error_nodes,
 )
@@ -146,7 +146,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self.default_encoding = default_encoding
         self.raise_syntax_errors = raise_syntax_errors
         # the facts of each source, in the order of the sources
-        self._source_facts: dict[Symbol, list[Symbol]] = {}
+        self._source_facts: dict[Symbol, SourceFacts] = {}
         self._facts_outdated = False
         self.next_transform_program: Optional[tuple[str, Sequence[Symbol]]] = None
         self.textio_symbols = {} if textio_symbols is None else textio_symbols
@@ -208,14 +208,6 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         if any(idx.type != SymbolType.Number for idx in indices):
             raise ValueError(f"Malformed path symbol: {path_symb}.")
         return [idx.number for idx in indices]
-
-    def _node2path_symb(self, node: ts.Node) -> Symbol:
-        """Given a tree-sitter node, calculate the corresponding path symbol."""
-        path = get_path_of_node(node)
-        path_symb = Tuple_([])
-        for idx in path:
-            path_symb = Tuple_([Number(idx), path_symb])
-        return path_symb
 
     def _source_path_symb2ts(
         self,
@@ -336,11 +328,11 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self._source_facts[identifier] = self._reify_source(processed_source)
         return identifier
 
-    def _reify_source(self, source: Source) -> list[Symbol]:
+    def _reify_source(self, source: Source) -> SourceFacts:
         """Reify the current parse tree of a source, along with its path."""
         facts = self._reify_ts_tree(source.tree, source)
         if source.path is not None:
-            facts.append(Function("source_path", [source.id, String(str(source.path))]))
+            facts.add(Function("source_path", [source.id, String(str(source.path))]))
         return facts
 
     def write(self) -> None:
@@ -369,68 +361,10 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 buffer.write(text.encode(sys.stdout.encoding or "utf-8"))
                 buffer.flush()
 
-    def _reify_node_attrs(
-        self, node: ts.Node, node_id: Symbol, encoding: StringEncoding
-    ) -> list[Symbol]:
-        """Reify a tree-sitter node and it's attributes into a (set of) fact(s)."""
-        facts: list[Symbol] = []
-        facts.append(Function("node", [node_id]))
-        # we don't reify the type of error nodes as we mark them via
-        # error(Node), making the fact type(Node, "ERROR") redundant.
-        if node.is_named and not node.is_error:
-            facts.append(Function("type", [node_id, String(node.type)]))
-        if node.is_error:
-            facts.append(Function("error", [node_id]))
-        if node.is_missing:
-            facts.append(Function("missing", [node_id]))
-        if node.is_extra:  # nocoverage
-            facts.append(Function("extra", [node_id]))
-        if node.child_count == 0 and node.text is not None and node.parent is not None:
-            facts.append(
-                Function(
-                    "leaf_text",
-                    [node_id, String(node.text.decode(encoding))],
-                )
-            )
-        return facts
-
-    def _reify_ts_subtree(
-        self, subtree_root_node: ts.Node, source: Source
-    ) -> list[Symbol]:
-        """Reify tree-sitter subtree with input root node into a list of facts.
-
-        The first element of this list is guarenteed to be the node/1
-        fact corresponding to the root of the subtree. Syntax errors
-        are checked before reification (see syntax_error_nodes), and
-        reified as error/1 and missing/1 facts if they are allowed.
-        """
-        subtree_root_id = next(self._id_generator)
-        stack: list[tuple[Symbol, ts.Node]] = [(subtree_root_id, subtree_root_node)]
-        facts: list[Symbol] = []
-        while len(stack) > 0:
-            parent_id, parent = stack.pop()
-            facts.extend(self._reify_node_attrs(parent, parent_id, source.encoding))
-            prev_child_id: Optional[Symbol] = None
-            for idx, child in enumerate(parent.children):
-                child_id = next(self._id_generator)
-                if idx != 0:
-                    facts.append(
-                        Function(
-                            "next_sibling", [prev_child_id, child_id]  # type: ignore
-                        )
-                    )
-                facts.append(Function("child", [parent_id, child_id]))
-                field_name = parent.field_name_for_child(idx)
-                if field_name is not None:
-                    facts.append(Function("field", [child_id, String(field_name)]))
-                prev_child_id = child_id
-                stack.append((child_id, child))
-        return facts
-
-    def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> list[Symbol]:
+    def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> SourceFacts:
         """Reify tree-sitter tree into a set of facts."""
         logger.info("Reifying parse tree of source %s.", source.id)
-        facts: list[Symbol] = []
+        facts = SourceFacts()
         root_node = tree.root_node
         if source.parser.language is None:  # nocoverage
             raise ValueError(f"Parser of source should not be None: {source}.")
@@ -444,11 +378,12 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 String(source.parser.language.name),  # type: ignore
             ],
         )
-        facts.append(lang_fact)
-        tree_facts = self._reify_ts_subtree(root_node, source)
-        root_id = tree_facts[0].arguments[0]
-        facts.append(Function("source_root", [source.id, root_id]))
-        facts.extend(tree_facts)
+        facts.add(lang_fact)
+        root_id = next(self._id_generator)
+        facts.add(Function("source_root", [source.id, root_id]))
+        facts.root = facts.reify_subtree(
+            root_node, root_id, self._id_generator, source.encoding, is_tree_root=True
+        )
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "Resulting facts from reifying source %s: %s",
@@ -524,15 +459,15 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                     control.load(fi)
                 if resolved_meta_string is not None:
                     control.add(resolved_meta_string)
+                self._update_outdated_facts()
                 with control.backend() as backend:
-                    for fact in self.facts:
-                        atom = backend.add_atom(fact)
-                        backend.add_rule([atom])
+                    for facts in self._source_facts.values():
+                        facts.add_to_backend(backend)
                 control.ground(parts=parts)
                 self.next_transform_program = None
                 control.solve(on_model=self._on_transform_model)
                 if self._pending_source_changes:
-                    self._re_reify_changed_subtrees(self._pending_source_changes, control)
+                    self._re_reify_changed_subtrees(self._pending_source_changes)
                     self._pending_source_changes = {}
                 if self._edit_syntax_errors:
                     self._raise_edit_syntax_errors()
@@ -960,133 +895,52 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         return source_changes
 
     def _re_reify_changed_subtrees(
-        self,
-        source_changes: dict[Symbol, list[Change]],
-        control: Control,
+        self, source_changes: dict[Symbol, list[Change]]
     ) -> None:
         """Re-reify subtrees who's syntactic structure changed due to
         edit, and delete outdated facts from before edit.
 
-        The re-reification queries are grounded in their own program
-        part in the Control of the transformation, which still
-        contains self.facts as they were before the edit, avoiding
-        adding them to a fresh Control again.
-
+        The changes are located by paths in the old trees, which the
+        fact index of each source still mirrors.
         """
-        query2new_siblings: dict[Symbol, list[ts.Node]] = {}
         for source_symb, changes in source_changes.items():
-            for change in changes:
-                old_siblings, new_siblings = change
+            source = self.sources[source_symb]
+            facts = self._source_facts[source_symb]
+            # Replacing the siblings of a change shifts the indices of
+            # the following children of their parent, so the parents
+            # are located before replacing any siblings, and the
+            # indices of the following changes of a parent, which come
+            # after each other in the order of the old tree, shifted.
+            parents = [facts.node_at_path(change.old_parent_path) for change in changes]
+            shifts: defaultdict[int, int] = defaultdict(int)
+            for parent, change in zip(parents, changes):
                 if logger.isEnabledFor(logging.DEBUG):  # nocoverage
                     logger.debug("%s", describe_change(change))
-                if len(old_siblings) > 0:
-                    first_old_sib_path = self._node2path_symb(old_siblings[0])
-                    query = Function(
-                        "re_reify_siblings",
-                        [source_symb, first_old_sib_path, Number(len(old_siblings))],
-                    )
-                else:
-                    query = Function(
-                        "re_reify_siblings",
-                        [source_symb, Function("append_to_source", [])],
-                    )
-                query2new_siblings[query] = new_siblings
-        control.load(str(encoding_path / "transform" / "re_reify.lp"))
-        with control.backend() as backend:
-            for query in query2new_siblings:
-                atom = backend.add_atom(Function("_aspen_re_reify_query", [query]))
-                backend.add_rule([atom])
-        control.ground(parts=[("aspen_re_reify", ())])
-        # The re-reification encoding is stratified, so its results are
-        # facts after grounding, and can be read off the symbolic atoms
-        # without solving the transformation program again.
-        symbolic_atoms = control.symbolic_atoms
-        for atom in symbolic_atoms.by_signature("_aspen_re_reify_error", 2):  # nocoverage
-            msg, query = atom.symbol.arguments
-            raise RuntimeError(f"Re-reification query {query} failed: {msg.string}.")
-        # the facts to delete and add, by source (the first argument
-        # of the queries)
-        delete_facts: defaultdict[Symbol, set[Symbol]] = defaultdict(set)
-        new_facts: defaultdict[Symbol, list[Symbol]] = defaultdict(list)
-        query2_related_dict: defaultdict[Symbol, dict[str, Symbol]] = defaultdict(dict)
-        for atom in symbolic_atoms.by_signature("_aspen_re_reify_return", 2):
-            query, ret_value = atom.symbol.arguments
-            name = ret_value.name
-            (arg,) = ret_value.arguments
-            if name == "delete":
-                delete_facts[query.arguments[0]].add(arg)
-            else:
-                query2_related_dict[query][name] = arg
-        for query, siblings in query2new_siblings.items():
-            kwargs = query2_related_dict[query]
-            logger.debug(
-                "Processing query %s with new siblings %s and args %s",
-                query,
-                siblings,
-                kwargs,
-            )
-            source_symb = query.arguments[0]
-            source = self.sources[source_symb]
-            facts = self._reify_changed_siblings(source, siblings, **kwargs)
-            new_facts[source_symb].extend(facts)
-        for source_symb in source_changes:
-            self._update_source_facts(
-                source_symb, delete_facts[source_symb], new_facts[source_symb]
-            )
+                self._reify_changed_siblings(
+                    source, facts, change, parent, change.old_start + shifts[parent]
+                )
+                shifts[parent] += len(change.new_siblings) - len(change.old_siblings)
 
-    def _update_source_facts(
-        self, source: Symbol, delete: set[Symbol], new_facts: list[Symbol]
-    ) -> None:
-        """Delete and add facts of a source after re-reification."""
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(
-                "Deleting obsolete facts of source %s: %s",
-                source,
-                " ".join([str(s) + "." for s in delete]),
-            )
-            logger.debug(
-                "Adding new facts of source %s: %s",
-                source,
-                " ".join([str(s) + "." for s in new_facts]),
-            )
-        facts = [f for f in self._source_facts[source] if f not in delete]
-        facts.extend(new_facts)
-        self._source_facts[source] = facts
-
-    def _reify_changed_siblings(
+    def _reify_changed_siblings(  # pylint: disable=too-many-arguments
         self,
         source: Source,
-        siblings: list[ts.Node],
-        *,
-        parent: Optional[Symbol] = None,
-        prev_sibling: Optional[Symbol] = None,
-        next_sibling: Optional[Symbol] = None,
-    ) -> list[Symbol]:
-        """Given a new list of sibling nodes that have changed after
-        re-parsing, generate the list of facts that need to be added
-        to the factbase to reflect the new sibling nodes.
-
-        """
-        facts: list[Symbol] = []
-        # The siblings are consecutive children of the same parent, so
-        # the index of the first one is enough to know those of all.
-        parent_node = siblings[0].parent if siblings else None
-        first_index = 0
-        if parent is not None and parent_node is not None:
-            first_index = parent_node.children.index(siblings[0])
-        for idx, node in enumerate(siblings):
-            subtree_facts = self._reify_ts_subtree(node, source)
-            node_id = subtree_facts[0].arguments[0]
-            facts.extend(subtree_facts)
-            if prev_sibling is not None:
-                facts.append(Function("next_sibling", [prev_sibling, node_id]))
-            if parent is not None and parent_node is not None:
-                facts.append(Function("child", [parent, node_id]))
-                field_name = parent_node.field_name_for_child(first_index + idx)
-                if field_name is not None:
-                    facts.append(Function("field", [node_id, String(field_name)]))
-            if idx == len(siblings) - 1:
-                if next_sibling is not None:
-                    facts.append(Function("next_sibling", [node_id, next_sibling]))
-            prev_sibling = node_id
-        return facts
+        facts: SourceFacts,
+        change: Change,
+        parent: int,
+        start: int,
+    ) -> None:
+        """Replace the facts of the old siblings of a change, which are
+        the children of parent starting at index start, by the facts
+        of its new siblings."""
+        new_parent, new_start = change.new_parent, change.new_start
+        facts.replace_children(
+            parent,
+            start,
+            len(change.old_siblings),
+            [
+                (node, new_parent.field_name_for_child(new_start + idx))
+                for idx, node in enumerate(change.new_siblings)
+            ],
+            ids=self._id_generator,
+            encoding=source.encoding,
+        )

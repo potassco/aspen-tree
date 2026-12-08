@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- speed up re-reification after edits, by locating the changed subtrees via an
+  index of the facts of each source instead of a clingo query
+- speed up reification and loading facts into clingo, by creating the facts via
+  the C API of clingo directly
+- require clingo `>=5.5,<6`, as facts are created via the internal cffi layer
+  of its python API
+
 ## v0.2.0
 
 - add the `aspen` command line interface, with the subcommands `reify` and

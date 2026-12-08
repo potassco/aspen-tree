@@ -8,7 +8,9 @@ authors = [{ name = "Amadé Nemes", email = "nemesamade@gmail.com" }]
 description = "aspen is a tool for analyzing and manipulating ASTs in the clingo ASP language, powered by tree-sitter."
 requires-python = ">=3.9"
 dependencies = [
-    "clingo",
+    # aspen.fact_index uses the internal cffi layer of clingo's python API
+    # (clingo._internal, Symbol._rep), which may change with clingo 6
+    "clingo>=5.5,<6",
     "tree-sitter==0.25.2",
 ]
 license = { file = "LICENSE" }
