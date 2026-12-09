@@ -28,6 +28,8 @@
   was replaced without whitespace in between
 - speed up processing the results of transformation steps, by reading the parts
   of symbols via the C API of clingo
+- speed up rendering templates that repeat parts, such as the `mutate`
+  templates of `compile_pools.lp`, by locating and rendering each part once
 - references to symbols that are not nodes are reported as "Expected a node
   identifier, found ..."
 

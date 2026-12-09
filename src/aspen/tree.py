@@ -480,6 +480,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             )
         # copying a tree is cheap, as the copy shares its nodes with
         # the original until either is edited
+        self._formatter.forget_located()
         self._original_sources = {
             symb: dataclasses.replace(source, tree=source.tree.copy())
             for symb, source in self.sources.items()
@@ -547,6 +548,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                     replacement=bytes_to_add,
                 )
                 logger.info("Source before printing to it: %s", source.source_bytes)
+                self._formatter.forget_located()
                 source.source_bytes = edit_tree(
                     source.tree,
                     edit_range,
@@ -890,6 +892,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             else:
                 edit_range = calc_node_prepend_range(first, insert_bytes)
             target_source.tree.edit(*edit_range)
+            self._formatter.forget_located()
             edited_sources.add(target_source.id)
             target_source.edit(edit_range[0], edit_range[1], insert_bytes)
             if logger.isEnabledFor(logging.INFO):
@@ -921,6 +924,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 source.source_bytes, old_tree, encoding=source.encoding
             )
             source.tree = new_tree
+            self._formatter.forget_located()
             if compute_changes:
                 source_changes[source_symb] = get_tree_changes(old_tree, new_tree)
         return source_changes

@@ -364,6 +364,23 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             expected_sources=["b. a."],
         )
 
+    def test_transform_template_rendered_before_and_after_edit(self) -> None:
+        """Test that a template rendered before an edit of its node is
+        rendered again after the edit, with the edited text."""
+        tree = AspenTree(default_language=clingo_lang)
+        source_id = tree.parse("a. b.")
+        with redirect_stdout(StringIO()) as buf:
+            tree.transform(
+                meta_string=(
+                    'n(A,B) :- leaf_text(A,"a"), leaf_text(B,"b"). '
+                    "aspen(print(mutate(node(B),()))) :- n(A,B). "
+                    'aspen(replace(node(B),"c")) :- n(A,B). '
+                    "aspen(append(node(A),mutate(node(B),()))) :- n(A,B)."
+                )
+            )
+        self.assertEqual(buf.getvalue(), "b\n")
+        self.assertEqual(tree.sources[source_id].current_bytes(), b"ac. c.")
+
     def test_transform_insert_original_of_node_with_append(self) -> None:
         """Test that the original text of a node inserted by a template
         does not include the text appended to it."""

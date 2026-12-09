@@ -96,6 +96,21 @@ class NodeFormatter:
         self._locate_node = locate_node
         self._locate_original_node = locate_original_node
         self._symbols = symbols
+        # the targets located so far, by raw target symbol and whether
+        # located in the original sources; templates locate the same
+        # targets repeatedly, e.g. those of mutate templates producing
+        # variants of a node
+        self._located: dict[tuple[int, bool], tuple[Source, list[ts.Node]]] = {}
+        # the texts of the (non-string) templates rendered so far, by
+        # raw template symbol; nested templates repeat subtemplates
+        self._rendered: dict[int, str] = {}
+
+    def forget_located(self) -> None:
+        """Forget the targets located and the templates rendered so
+        far, which must be called whenever a tree of a source
+        changes."""
+        self._located.clear()
+        self._rendered.clear()
 
     def node_message(self, node_symb: Symbol, text: str) -> str:
         """Message about the node with the given node(Id) symbol (or
@@ -148,6 +163,15 @@ class NodeFormatter:
         sources as they were at the start of the transformation step.
         Raises a ValueError if a node is not known, or M is not N or a
         later sibling of it."""
+        key = (target_symb._rep, original)  # pylint: disable=protected-access
+        located = self._located.get(key)
+        if located is None:
+            located = self._located[key] = self._locate_target(target_symb, original)
+        return located
+
+    def _locate_target(
+        self, target_symb: Symbol, original: bool
+    ) -> tuple[Source, list[ts.Node]]:
         locate_node = self._locate_original_node if original else self._locate_node
         if not self._symbols.is_span(target_symb):
             source, node = self._locate_template_node(target_symb, locate_node)
@@ -210,6 +234,13 @@ class NodeFormatter:
         - syntax_error(node(N)): a description of the syntax error
           at node N.
         """
+        rep = symb._rep  # pylint: disable=protected-access
+        text = self._rendered.get(rep)
+        if text is None:
+            text = self._rendered[rep] = self._template_symb2str(symb)
+        return text
+
+    def _template_symb2str(self, symb: Symbol) -> str:
         symbols = self._symbols
         text = symbols.string(symb)
         if text is not None:
@@ -277,6 +308,8 @@ class NodeFormatter:
             edits = symbols.cons_list(edits_symb)
         else:
             edits = [edits_symb]
+        if not edits:
+            return _nodes_text(source, base_nodes)
         targets = self._mutate_targets(symb, edits, base, base_nodes, original)
         # The texts to splice in, as (start, end, key, text), sorted so
         # that at the same position, appends of nodes ending there come
@@ -374,6 +407,7 @@ class NodeFormatter:
         is inside the nodes replaced by the edit with the given key,
         except for the edits prepending to the first one and appending
         to the last one."""
+        start, end = replaced[0].start_byte, replaced[-1].end_byte
         for key, (target_symb, _, nodes, _) in targets.items():
             name = key[1]
             if key == replaced_key:
@@ -382,7 +416,14 @@ class NodeFormatter:
                 continue
             if name == "append" and nodes[-1] == replaced[-1]:
                 continue
-            if any(_depth_in(node, replaced) is not None for node in nodes):
+            # a node inside the replaced nodes is within their bytes,
+            # which is cheaper to check than walking up its ancestors
+            if any(
+                start <= node.start_byte
+                and node.end_byte <= end
+                and _depth_in(node, replaced) is not None
+                for node in nodes
+            ):
                 raise ValueError(
                     self.node_message(
                         target_symb,
