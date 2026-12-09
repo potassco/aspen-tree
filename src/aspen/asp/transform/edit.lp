@@ -1,5 +1,3 @@
-% kept for encodings that use child_index/2 without including it
-#include "@aspen/generic/derived_predicates/child_index.lp".
 
 #script (python)
 
@@ -71,19 +69,13 @@ aspen(exception(format("Expected a node identifier, found {}.",
 % after the edits of them and of their descendants, so these edits
 % come first, except for those of the targets of the edit using the
 % template, which are ordered below. The targets of an edit are the
-% children of P with indices from Lo to Hi (where the root of a source
-% has the parent "none").
+% nodes its reference covers.
 _aspen_inserts(E, X) :- _aspen_edit(E, _, S), _aspen_item(S, R), _aspen_covers(R, X).
 _aspen_inserts(E, Y) :- _aspen_inserts(E, X), child(X, Y).
 
-_aspen_position(X, P, I) :- child(P, X), child_index(X, I).
-_aspen_position(X, none, 0) :- source_root(_, X).
-_aspen_range(E, P, Lo, Hi) :-
-  _aspen_edit(E, T, _), _aspen_ends(T, N, M), _aspen_position(N, P, Lo), _aspen_position(M, P, Hi).
-
 aspen(comes_before(Inner, E)) :-
   _aspen_inserts(E, X), _aspen_edit(Inner, T, _), _aspen_covers(T, X),
-  _aspen_position(X, P', I), _aspen_range(E, P, Lo, Hi), #false : P' = P, Lo <= I, I <= Hi.
+  _aspen_edit(E, T', _), not _aspen_covers(T', X).
 
 % Text appended or prepended to a node becomes part of it, so replacing
 % the node (or a span containing it) comes first, as it would overwrite

@@ -8,6 +8,13 @@
   the C API of clingo directly
 - require clingo `>=5.5,<6`, as facts are created via the internal cffi layer
   of its python API
+- speed up transformations by locating the nodes referenced by edits, templates
+  and messages via the fact index instead of `path_of_node` queries, and by
+  ordering edits without child indices
+- the transformation no longer includes `child_index/2` implicitly: encodings
+  using it must include `@aspen/generic/derived_predicates/child_index.lp`
+- references to symbols that are not nodes are reported as "Expected a node
+  identifier, found ..."
 
 ## v0.2.0
 

@@ -1,3 +1,4 @@
+#include "@aspen/generic/derived_predicates/child_index.lp".
 #script (python)
 
 from clingo.symbol import String, Number, Symbol
