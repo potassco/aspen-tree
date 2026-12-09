@@ -59,7 +59,7 @@ def loc_prefix(source: Source, start_p: ts.Point, end_p: ts.Point) -> str:
 def _nodes_text(source: Source, nodes: list[ts.Node]) -> str:
     """The text of a run of sibling nodes of a source."""
     start, end = nodes[0].start_byte, nodes[-1].end_byte
-    return source.source_bytes[start:end].decode(source.encoding)
+    return source.read(start, end).decode(source.encoding)
 
 
 def _depth_in(node: ts.Node, ancestors: list[ts.Node]) -> Optional[int]:
@@ -123,7 +123,7 @@ class NodeFormatter:
         if located is None:
             return f"{node_symb}: {text}"
         source, first, last = located
-        span = format_span(first, last, source.source_bytes, source.encoding)
+        span = format_span(first, last, source.current_bytes(), source.encoding)
         prefix = loc_prefix(source, first.start_point, last.end_point)
         return f"{prefix}{text}\n{span}"
 
@@ -254,7 +254,7 @@ class NodeFormatter:
                 assert language is not None
                 return format_syntax_error(
                     node,
-                    source.source_bytes,
+                    source.current_bytes(),
                     source.encoding,
                     language,
                     source_str(source),
@@ -302,14 +302,13 @@ class NodeFormatter:
             else:
                 pieces.append((start, end, (2, 0), text))
         pieces.sort(key=lambda piece: (piece[0], piece[2], piece[1]))
-        source_bytes = source.source_bytes
         cursor = base_nodes[0].start_byte
-        mutated = b""
+        parts = []
         for start, end, _, text in pieces:
-            mutated += source_bytes[cursor:start] + text
+            parts += [source.read(cursor, start), text]
             cursor = end
-        mutated += source_bytes[cursor : base_nodes[-1].end_byte]
-        return mutated.decode(source.encoding)
+        parts.append(source.read(cursor, base_nodes[-1].end_byte))
+        return b"".join(parts).decode(source.encoding)
 
     def _mutate_targets(
         self,

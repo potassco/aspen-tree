@@ -15,6 +15,14 @@
   using it must include `@aspen/generic/derived_predicates/child_index.lp`
 - speed up messages about nodes (logs, exceptions), whose cost grew with the
   size of the source, and processing the results of transformation steps
+- speed up applying edits, whose cost grew quadratically with the size of the
+  source, by applying them from the end of the source towards its start to an
+  edit buffer
+- edits without dependencies between them are applied in a fixed order: a
+  replacement of a node overwrites the replacements of nodes inside it also if
+  they start at the same position, and text appended to a node comes before
+  text prepended to its next sibling, as in `mutate` templates (both depended
+  on the order the edits were found in before)
 - references to symbols that are not nodes are reported as "Expected a node
   identifier, found ..."
 

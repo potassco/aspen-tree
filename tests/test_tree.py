@@ -242,6 +242,19 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             expected_sources=["a(1). a(1)."],
         )
 
+    def test_transform_append_and_prepend_at_same_position(self) -> None:
+        """Test that text appended to a node comes before text
+        prepended to its next sibling starting where it ends."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(append(node(N)," c.")) :- type(N,"rule"), next_sibling(N,_). '
+                'aspen(prepend(node(N),"d. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["a. c.d. b."],
+        )
+
     def test_transform_spanning_ancestor(self) -> None:
         """Test that transformation succeeds when editing a node which
         has ancestors that span the same byte range."""

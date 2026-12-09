@@ -63,7 +63,10 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   orders edits and checks that referenced nodes exist; Python locates nodes via
   the fact index (`SourceFacts.path_of`, then a walk down the tree); templates
   (`format`, `join`, `original(node(N))`, `mutate(B, E)`, spans
-  `span(node(N), node(M))`) are rendered by `messages.NodeFormatter`.
+  `span(node(N), node(M))`) are rendered by `messages.NodeFormatter`. Edits are
+  applied back to front (a priority-queue topological sort) to each source's
+  `edit_buffer.EditBuffer`, which makes that linear; read the bytes of a source
+  being edited via `Source.read`/`current_bytes`, not `source_bytes`.
 - **Incremental re-reification**: after edits, sources are reparsed and
   `tree_sitter_utils.get_tree_changes` diffs old/new trees so only changed
   subtrees are re-reified (`_re_reify_changed_subtrees`). Each source's facts
