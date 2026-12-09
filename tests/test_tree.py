@@ -942,6 +942,19 @@ p(1
         self.assertTrue(any("tree-sitter parser" in m for m in logs.output))
         self.assertTrue(any("tree-sitter lexer" in m for m in logs.output))
 
+    def test_edit_logging(self) -> None:
+        """Test that the order of the edits and the text of the sources
+        before and after each edit are logged at the debug and info
+        levels (which the tests do not enable by default)."""
+        tree = AspenTree(default_language=clingo_lang)
+        tree.parse("a :- b.")
+        with self.assertLogs("aspen.tree", level=logging.DEBUG) as logs:
+            tree.transform(meta_string='aspen(replace(node(N),"c")) :- leaf_text(N,"b").')
+        messages = "\n".join(logs.output)
+        self.assertIn("Topological ordering found for edit symbols", messages)
+        self.assertIn("before applying edit: 'a :- b.'", messages)
+        self.assertIn("after applying edit: 'a :- c.'", messages)
+
     def test_write_default_destination_prints_to_stdout(self) -> None:
         """Test that a source parsed with no destination (the
         default) is printed to stdout by write()."""
