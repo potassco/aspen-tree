@@ -19,8 +19,14 @@ from clingo.symbol import Function, Number, String, Symbol, SymbolType
 import aspen
 from aspen.edit_order import order_edits, position_dependencies
 from aspen.fact_index import SourceFacts, raw_symbol
-from aspen.messages import SPAN_EDIT_KINDS, NodeFormatter, is_span, syntax_error_message
+from aspen.messages import (
+    EDIT_KINDS,
+    SPAN_EDIT_KINDS,
+    NodeFormatter,
+    syntax_error_message,
+)
 from aspen.source import Source, StringEncoding
+from aspen.symbols import SymbolReader, to_symbol
 from aspen.utils.include_resolver import resolve_meta_encoding_file, rewrite_includes
 from aspen.utils.log import get_clingo_logger, get_logger, get_ts_logger
 from aspen.utils.tree_sitter_utils import (
@@ -154,7 +160,12 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         # the sources as they were at the start of the current
         # transformation step, for templates inserting original text
         self._original_sources: dict[Symbol, Source] = {}
-        self._formatter = NodeFormatter(self._locate_node, self._locate_original_node)
+        # reads the parts of symbols (with buffers of its own, so
+        # that trees can be used by different threads)
+        self._symbols = SymbolReader()
+        self._formatter = NodeFormatter(
+            self._locate_node, self._locate_original_node, self._symbols
+        )
 
     @property
     def facts(self) -> List[Symbol]:
@@ -193,10 +204,10 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         None if it is not the identifier of a node. They are looked up
         in the fact index, which reflects the trees as they were at the
         start of the current transformation step."""
-        if not node_symb.match("node", 1):
+        node = self._symbols.node_id(node_symb)
+        if node is None:
             return None
         self._update_outdated_facts()
-        node = raw_symbol(node_symb.arguments[0])
         for source_symb, facts in self._source_facts.items():
             if facts.has_node(node):
                 return source_symb, facts.path_of(node)
@@ -475,7 +486,8 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         }
         edit_symbols: list[Symbol] = []
         next_transform_symbols: list[Symbol] = []
-        deps: defaultdict[Symbol, list[Symbol]] = defaultdict(list)
+        # the raw edits that must be applied before each raw edit
+        deps: defaultdict[int, list[int]] = defaultdict(list)
         error_msgs: list[str] = []
         edited_sources: set[Symbol] = set()
 
@@ -569,41 +581,34 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         # Logs, prints and exceptions are processed (in order) after all
         # symbols of the model are collected.
         deferred: list[tuple[Callable[[Symbol], None], Symbol]] = []
+        symbols = self._symbols
         for symb in model.symbols(terms=True):
-            # accessing the attributes of a symbol is costly (relatively
-            # speaking), so each is accessed once
-            if (
-                symb.type != SymbolType.Function
-                or not symb.positive
-                or symb.name != "aspen"
-            ):  # nocoverage
+            function = symbols.function(symb)
+            if function is None or function[0] != b"aspen" or len(function[1]) != 1:
+                continue  # nocoverage
+            arg = to_symbol(function[1][0])
+            arg_function = symbols.function(arg)
+            if arg_function is None:  # nocoverage
                 continue
-            symb_args = symb.arguments
-            if len(symb_args) != 1:  # nocoverage
-                continue
-            arg = symb_args[0]
-            if arg.type != SymbolType.Function or not arg.positive:  # nocoverage
-                continue
-            arg_name = arg.name
-            arg_args = arg.arguments
+            arg_name, arg_args = arg_function
             arg_arity = len(arg_args)
-            if arg_arity == 2 and arg_name in ("replace", "append", "prepend"):
+            if arg_arity == 2 and arg_name in EDIT_KINDS:
                 edit_symbols.append(arg)
-            elif arg_arity == 2 and arg_name == "comes_before":
+            elif arg_arity == 2 and arg_name == b"comes_before":
                 deps[arg_args[1]].append(arg_args[0])
-            elif arg_arity == 2 and arg_name == "next_program":
+            elif arg_arity == 2 and arg_name == b"next_program":
                 next_transform_symbols.append(arg)
-            elif arg_arity == 2 and arg_name == "log":
+            elif arg_arity == 2 and arg_name == b"log":
                 deferred.append((_process_log_no_loc, arg))
-            elif arg_arity == 3 and arg_name == "log":
+            elif arg_arity == 3 and arg_name == b"log":
                 deferred.append((_process_log_with_loc, arg))
-            elif arg_arity == 1 and arg_name == "print":
+            elif arg_arity == 1 and arg_name == b"print":
                 deferred.append((_print_direct, arg))
-            elif arg_arity == 2 and arg_name == "print":
+            elif arg_arity == 2 and arg_name == b"print":
                 deferred.append((_print_to_target, arg))
-            elif arg_arity == 1 and arg_name == "exception":
+            elif arg_arity == 1 and arg_name == b"exception":
                 deferred.append((_process_exception_no_loc, arg))
-            elif arg_arity == 2 and arg_name == "exception":
+            elif arg_arity == 2 and arg_name == b"exception":
                 deferred.append((_process_exception_with_loc, arg))
         for action, symb in deferred:
             action(symb)
@@ -664,7 +669,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             self._pending_source_changes = source_changes
 
     def _topological_sort_edits(
-        self, edit_symbols: Sequence[Symbol], deps: dict[Symbol, List[Symbol]]
+        self, edit_symbols: Sequence[Symbol], deps: dict[int, List[int]]
     ) -> Sequence[Symbol]:
         """Toplogically sort edits, so they are processed in correct
         order. We edit (children of) replacement nodes before the
@@ -674,13 +679,14 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         applying replacements of nodes ending where an append or
         prepend inserts its text first (see edit_order).
 
-        The edits and dependencies are handled via raw symbols and
+        The dependencies map each raw edit to the raw edits that must
+        be applied before it. The edits are handled via raw symbols and
         indices, as hashing and accessing clingo.Symbol-s is costly.
         """
         located = self._check_edits(edit_symbols)
         index = {raw_symbol(edit): idx for idx, edit in enumerate(edit_symbols)}
         dependencies = [
-            (index[raw_symbol(predecessor)], index[raw_symbol(edit)])
+            (index[predecessor], index[edit])
             for edit, predecessors in deps.items()
             for predecessor in predecessors
         ]
@@ -700,10 +706,15 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             )
         return order
 
-    def _raise_cycle(self, deps: dict[Symbol, List[Symbol]]) -> None:
+    def _raise_cycle(self, deps: dict[int, List[int]]) -> None:
         """Raise a ValueError describing a cycle of the dependencies."""
         try:
-            TopologicalSorter(deps).prepare()
+            TopologicalSorter(
+                {
+                    to_symbol(edit): [to_symbol(p) for p in preds]
+                    for edit, preds in deps.items()
+                }
+            ).prepare()
         except CycleError as exc:
             # each edit of the cycle must be applied before the next one
             cycle_str = "\nwhich must be applied before\n".join(
@@ -733,22 +744,25 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         # speaking), so each is accessed once
         located: list[tuple[str, Source, list[ts.Node]]] = []
         targets: dict[int, tuple[Source, list[ts.Node]]] = {}
+        symbols = self._symbols
         for edit in edit_symbols:
-            kind = edit.name
-            target = edit.arguments[0]
-            span = is_span(target)
+            function = symbols.function(edit)
+            assert function is not None
+            kind = EDIT_KINDS[function[0]]
+            raw_target = function[1][0]
+            target = to_symbol(raw_target)
+            span = symbols.is_span(target)
             if span and kind not in SPAN_EDIT_KINDS:
                 raise ValueError(
                     f"Error processing edit symbol {edit}: only replace edits "
                     "(and delete) may have a span as target."
                 )
-            if not span and not target.match("node", 1):
+            if not span and symbols.node_id(target) is None:
                 raise ValueError(
                     f"Error processing edit symbol {edit}. "
                     f"Symbol {target} is not a valid node symbol; "
                     "perhaps you forgot to wrap it in node(...)?"
                 )
-            raw_target = raw_symbol(target)
             target_nodes = targets.get(raw_target)
             if target_nodes is None:
                 target_nodes = targets[raw_target] = self._formatter.locate_target(target)
@@ -844,8 +858,13 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         The bytes of the sources are edited via their edit buffers."""
         for symb in edit_symbols:
             logger.info("Processing edit symbol: %s.", symb)
-            template_symb = symb.arguments[1]
-            target_source, target_nodes = self._formatter.locate_target(symb.arguments[0])
+            function = self._symbols.function(symb)
+            assert function is not None
+            kind = EDIT_KINDS[function[0]]
+            target_symb, template_symb = to_symbol(function[1][0]), to_symbol(
+                function[1][1]
+            )
+            target_source, target_nodes = self._formatter.locate_target(target_symb)
             insert_text = self._formatter.template_symb2str(template_symb)
             logger.debug("Evaluted template of edit symbol: '%s'", insert_text)
             insert_bytes = bytes(insert_text, target_source.encoding)
@@ -858,7 +877,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                     ).replace("\n", "\\n"),
                 )
             first, last = target_nodes[0], target_nodes[-1]
-            if symb.match("replace", 2):
+            if kind == "replace":
                 edit_range = calc_edit_range(
                     first.start_byte,
                     last.end_byte,
@@ -866,12 +885,10 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                     last.end_point,
                     insert_bytes,
                 )
-            elif symb.match("append", 2):
+            elif kind == "append":
                 edit_range = calc_node_append_range(last, insert_bytes)
-            elif symb.match("prepend", 2):
+            else:
                 edit_range = calc_node_prepend_range(first, insert_bytes)
-            else:  # nocoverage
-                raise RuntimeError("Code should be unreachable.")
             target_source.tree.edit(*edit_range)
             edited_sources.add(target_source.id)
             target_source.edit(edit_range[0], edit_range[1], insert_bytes)

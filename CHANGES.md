@@ -26,6 +26,8 @@
 - fix text appended to a node being lost when one of its last descendants was
   replaced, and text prepended to a node being lost when its previous sibling
   was replaced without whitespace in between
+- speed up processing the results of transformation steps, by reading the parts
+  of symbols via the C API of clingo
 - references to symbols that are not nodes are reported as "Expected a node
   identifier, found ..."
 

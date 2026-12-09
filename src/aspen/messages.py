@@ -4,46 +4,24 @@ meta-encodings, and messages about nodes of the sources."""
 from typing import Callable, Optional
 
 import tree_sitter as ts
-from clingo.symbol import Symbol, SymbolType
+from clingo.symbol import Symbol
 
 from aspen.source import Source, source_str
+from aspen.symbols import SymbolReader, to_symbol
 from aspen.utils.tree_sitter_utils import format_span, format_syntax_error
 
 NodeLocator = Callable[[Symbol], Optional[tuple[Source, ts.Node]]]
 
-# The kinds of edits, and those whose target may be a span.
-EDIT_KINDS = ("replace", "append", "prepend")
+# The kinds of edits by their names as bytes, and those whose target
+# may be a span.
+EDIT_KINDS = {b"replace": "replace", b"append": "append", b"prepend": "prepend"}
 SPAN_EDIT_KINDS = ("replace",)
-
-
-def is_span(symb: Symbol) -> bool:
-    """Whether symb is of the form span(node(N), node(M))."""
-    return (
-        symb.match("span", 2)
-        and symb.arguments[0].match("node", 1)
-        and symb.arguments[1].match("node", 1)
-    )
-
-
-def is_target(symb: Symbol) -> bool:
-    """Whether symb is of the form node(N) or span(node(N), node(M))."""
-    return symb.match("node", 1) or is_span(symb)
 
 
 def cons_list_symb2py(l: Symbol) -> list[Symbol]:
     """Convert symbolic cons list consisting of nested tuples into a
     python list of symbols."""
-    l_py: list[Symbol] = []
-    while True:
-        # accessing the arguments of a symbol is costly (relatively
-        # speaking), so it is done once per element
-        args = l.arguments if l.type == SymbolType.Function else None
-        if args == [] and l.name == "":
-            return l_py
-        if args is None or len(args) != 2 or l.name != "":
-            raise ValueError(f"Expected tuple of arity 2, found: {l}.")
-        l_py.append(args[0])
-        l = args[1]
+    return SymbolReader().cons_list(l)
 
 
 def loc_prefix(source: Source, start_p: ts.Point, end_p: ts.Point) -> str:
@@ -106,11 +84,18 @@ class NodeFormatter:
     to find the source and tree-sitter node of a node(Id) symbol
     (which returns None if the symbol is not the identifier of a
     node), and locate_original_node to find them in the sources as
-    they were at the start of the current transformation step."""
+    they were at the start of the current transformation step. The
+    parts of symbols are read via the given SymbolReader."""
 
-    def __init__(self, locate_node: NodeLocator, locate_original_node: NodeLocator):
+    def __init__(
+        self,
+        locate_node: NodeLocator,
+        locate_original_node: NodeLocator,
+        symbols: SymbolReader,
+    ):
         self._locate_node = locate_node
         self._locate_original_node = locate_original_node
+        self._symbols = symbols
 
     def node_message(self, node_symb: Symbol, text: str) -> str:
         """Message about the node with the given node(Id) symbol (or
@@ -144,7 +129,9 @@ class NodeFormatter:
         symbol, or None if they are not known. The span is not
         checked, so that this can be used to report invalid spans."""
         first_symb, last_symb = (
-            node_symb.arguments if is_span(node_symb) else (node_symb, node_symb)
+            self._symbols.arguments(node_symb)
+            if self._symbols.is_span(node_symb)
+            else (node_symb, node_symb)
         )
         first = self._locate_node(first_symb)
         last = self._locate_node(last_symb)
@@ -162,10 +149,10 @@ class NodeFormatter:
         Raises a ValueError if a node is not known, or M is not N or a
         later sibling of it."""
         locate_node = self._locate_original_node if original else self._locate_node
-        if not is_span(target_symb):
+        if not self._symbols.is_span(target_symb):
             source, node = self._locate_template_node(target_symb, locate_node)
             return source, [node]
-        first_symb, last_symb = target_symb.arguments
+        first_symb, last_symb = self._symbols.arguments(target_symb)
         source, first = self._locate_template_node(first_symb, locate_node)
         _, last = self._locate_template_node(last_symb, locate_node)
         # The siblings are taken from the children of the parent, as
@@ -223,32 +210,37 @@ class NodeFormatter:
         - syntax_error(node(N)): a description of the syntax error
           at node N.
         """
-        if symb.type == SymbolType.String:
-            return symb.string
-        if symb.type == SymbolType.Function and symb.positive:
-            # accessing the attributes of a symbol is costly
-            # (relatively speaking), so each is accessed once
-            name = symb.name
-            args = symb.arguments
-            arity = len(args)
-            if (arity == 1 and name == "node") or (arity == 2 and is_span(symb)):
+        symbols = self._symbols
+        text = symbols.string(symb)
+        if text is not None:
+            return text
+        function = symbols.function(symb)
+        if function is not None:
+            name, raw_args = function
+            arity = len(raw_args)
+            if (arity == 1 and name == b"node") or (arity == 2 and symbols.is_span(symb)):
                 return _nodes_text(*self.locate_target(symb))
-            if arity == 1 and name == "original" and is_target(args[0]):
+            args = [to_symbol(arg) for arg in raw_args]
+            if arity == 1 and name == b"original" and symbols.is_target(args[0]):
                 return _nodes_text(*self.locate_target(args[0], original=True))
-            if (
-                arity == 2
-                and name in ("format", "join")
-                and args[0].type == SymbolType.String
-                and (args[1].match("", 2) or args[1].match("", 0))
-            ):
-                inserts = cons_list_symb2py(args[1])
-                insert_strs = [self.template_symb2str(s) for s in inserts]
-                if name == "format":
-                    return args[0].string.format(*insert_strs)
-                return args[0].string.join(insert_strs)
-            if arity == 2 and name == "mutate":
+            if arity == 2 and name in (b"format", b"join"):
+                pattern = symbols.string(args[0])
+                if pattern is not None and (
+                    symbols.match(args[1], b"", 2) or symbols.match(args[1], b"", 0)
+                ):
+                    insert_strs = [
+                        self.template_symb2str(s) for s in symbols.cons_list(args[1])
+                    ]
+                    if name == b"format":
+                        return pattern.format(*insert_strs)
+                    return pattern.join(insert_strs)
+            if arity == 2 and name == b"mutate":
                 return self._mutate_text(symb, args[0], args[1])
-            if arity == 1 and name == "syntax_error" and args[0].match("node", 1):
+            if (
+                arity == 1
+                and name == b"syntax_error"
+                and symbols.node_id(args[0]) is not None
+            ):
                 source, node = self._locate_template_node(args[0], self._locate_node)
                 language = source.parser.language
                 assert language is not None
@@ -274,14 +266,15 @@ class NodeFormatter:
         node of a replaced span may be prepended to, and its last node
         appended to.
         """
-        original = base.match("original", 1)
+        symbols = self._symbols
+        original = symbols.match(base, b"original", 1)
         if original:
-            base = base.arguments[0]
-        if not is_target(base):
+            base = symbols.arguments(base)[0]
+        if not symbols.is_target(base):
             raise ValueError(f"Symbol {symb} could not be converted to string.")
         source, base_nodes = self.locate_target(base, original)
-        if edits_symb.match("", 2) or edits_symb.match("", 0):
-            edits = cons_list_symb2py(edits_symb)
+        if symbols.match(edits_symb, b"", 2) or symbols.match(edits_symb, b"", 0):
+            edits = symbols.cons_list(edits_symb)
         else:
             edits = [edits_symb]
         targets = self._mutate_targets(symb, edits, base, base_nodes, original)
@@ -291,13 +284,12 @@ class NodeFormatter:
         # there (outer ones first), then the replacements of nodes, where
         # those of empty nodes come first.
         pieces: list[tuple[int, int, tuple[int, int], bytes]] = []
-        for edit in edits:
-            nodes, depth = targets[(edit.arguments[0], edit.name)]
+        for kind, (_, template, nodes, depth) in targets.items():
             start, end = nodes[0].start_byte, nodes[-1].end_byte
-            text = bytes(self.template_symb2str(edit.arguments[1]), source.encoding)
-            if edit.name == "append":
+            text = bytes(self.template_symb2str(template), source.encoding)
+            if kind[1] == "append":
                 pieces.append((end, end, (0, -depth), text))
-            elif edit.name == "prepend":
+            elif kind[1] == "prepend":
                 pieces.append((start, start, (1, depth), text))
             else:
                 pieces.append((start, end, (2, 0), text))
@@ -317,27 +309,34 @@ class NodeFormatter:
         base: Symbol,
         base_nodes: list[ts.Node],
         original: bool,
-    ) -> dict[tuple[Symbol, str], tuple[list[ts.Node], int]]:
+    ) -> dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]]:
         """Check the edits of the template symbol symb, which mutates
-        the node (or span) base (see _mutate_text), and return the
-        nodes of their targets by target symbol and kind of edit,
-        together with their depth below the nodes of the base."""
-        targets: dict[tuple[Symbol, str], tuple[list[ts.Node], int]] = {}
+        the node (or span) base (see _mutate_text), and return, by the
+        raw target symbol and kind of each edit, its target and
+        template, and the nodes of its target together with their depth
+        below the nodes of the base."""
+        symbols = self._symbols
+        targets: dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]] = {}
         for edit in edits:
+            function = symbols.function(edit)
+            kind = None if function is None else EDIT_KINDS.get(function[0])
             if (
-                edit.type != SymbolType.Function
-                or edit.name not in EDIT_KINDS
-                or len(edit.arguments) != 2
+                function is None
+                or kind is None
+                or len(function[1]) != 2
                 or not (
-                    edit.arguments[0].match("node", 1)
-                    or (edit.name in SPAN_EDIT_KINDS and is_span(edit.arguments[0]))
+                    symbols.node_id(to_symbol(function[1][0])) is not None
+                    or (
+                        kind in SPAN_EDIT_KINDS
+                        and symbols.is_span(to_symbol(function[1][0]))
+                    )
                 )
             ):
                 raise ValueError(
                     f"Symbol {edit} in template {symb} is not an edit of a node "
                     "(or for replace, of a span)."
                 )
-            target_symb = edit.arguments[0]
+            target_symb, template = to_symbol(function[1][0]), to_symbol(function[1][1])
             _, nodes = self.locate_target(target_symb, original)
             depth = _depth_in(nodes[0], base_nodes)
             if depth is None or _depth_in(nodes[-1], base_nodes) is None:
@@ -348,32 +347,36 @@ class NodeFormatter:
                         f"inside the mutated {base}.",
                     )
                 )
-            if (target_symb, edit.name) in targets:
+            key = (function[1][0], kind)
+            if key in targets:
                 raise ValueError(
                     self.node_message(
                         target_symb,
-                        f"Multiple {edit.name} edits defined for node in "
+                        f"Multiple {kind} edits defined for node in "
                         f"template {symb}, expected at most one.",
                     )
                 )
-            targets[(target_symb, edit.name)] = (nodes, depth)
-        for (replaced_symb, name), (replaced, _) in targets.items():
-            if name == "replace":
-                self._check_inside_replaced(symb, replaced_symb, replaced, targets)
+            targets[key] = (target_symb, template, nodes, depth)
+        for key, (replaced_symb, _, replaced, _) in targets.items():
+            if key[1] == "replace":
+                self._check_inside_replaced(symb, key, replaced_symb, replaced, targets)
         return targets
 
-    def _check_inside_replaced(
+    def _check_inside_replaced(  # pylint: disable=too-many-arguments
         self,
         symb: Symbol,
+        replaced_key: tuple[int, str],
         replaced_symb: Symbol,
         replaced: list[ts.Node],
-        targets: dict[tuple[Symbol, str], tuple[list[ts.Node], int]],
+        targets: dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]],
     ) -> None:
         """Check that no target of an edit of the template symbol symb
-        is inside the replaced nodes, except for the edits prepending
-        to the first one and appending to the last one."""
-        for (target_symb, name), (nodes, _) in targets.items():
-            if (target_symb, name) == (replaced_symb, "replace"):
+        is inside the nodes replaced by the edit with the given key,
+        except for the edits prepending to the first one and appending
+        to the last one."""
+        for key, (target_symb, _, nodes, _) in targets.items():
+            name = key[1]
+            if key == replaced_key:
                 continue
             if name == "prepend" and nodes[0] == replaced[0]:
                 continue

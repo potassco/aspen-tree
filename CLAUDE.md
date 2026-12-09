@@ -67,7 +67,10 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   applied back to front (a priority-queue topological sort, see
   `edit_order.py`) to each source's `edit_buffer.EditBuffer`, which makes that
   linear; read the bytes of a source being edited via
-  `Source.read`/`current_bytes`, not `source_bytes`.
+  `Source.read`/`current_bytes`, not `source_bytes`. The model and edit symbols
+  are read via `symbols.SymbolReader` (raw C API calls with reused buffers, one
+  reader per tree) rather than `Symbol.name`/`.arguments`/`.match`, which are
+  slow.
 - **Incremental re-reification**: after edits, sources are reparsed and
   `tree_sitter_utils.get_tree_changes` diffs old/new trees so only changed
   subtrees are re-reified (`_re_reify_changed_subtrees`). Each source's facts
