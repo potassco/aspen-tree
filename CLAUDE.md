@@ -71,9 +71,10 @@ limits are in `pyproject.toml` (notably `max-module-lines = 1100`, which
   next-sibling fact) so the facts of a changed subtree are found by following
   the change's old-tree path. For speed, `SourceFacts` creates and stores facts
   as raw clingo symbols (ints) via clingo's private cffi layer
-  (`clingo._internal`), inlines fact creation, and pauses the cyclic GC while
-  reifying. Node ids come from `id_counter`. `skip_final_re_reify` skips
-  re-reifying after the last step.
+  (`clingo._internal`), inlines fact creation, and keeps the index in a few
+  flat dicts of ints and tuples (no objects per node), so that the cyclic GC
+  has little to scan. Node ids come from `id_counter`. `skip_final_re_reify`
+  skips re-reifying after the last step.
 - **Errors**: `ParseError` (syntax errors, with `.sources` naming the broken
   sources; `remove_source()` makes the tree usable again) and `TransformError`
   (bad edits, cycles, `aspen(exception(...))`). Syntax errors are raised by

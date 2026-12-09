@@ -17,7 +17,7 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
-from aspen.fact_index import SourceFacts, gc_paused, raw_symbol
+from aspen.fact_index import SourceFacts, raw_symbol
 from aspen.messages import SPAN_EDIT_KINDS, NodeFormatter, is_span, syntax_error_message
 from aspen.source import Source, StringEncoding
 from aspen.utils.include_resolver import resolve_meta_encoding_file, rewrite_includes
@@ -197,7 +197,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self._update_outdated_facts()
         node = raw_symbol(node_symb.arguments[0])
         for source_symb, facts in self._source_facts.items():
-            if node in facts.nodes:
+            if facts.has_node(node):
                 return source_symb, facts.path_of(node)
         return None
 
@@ -437,8 +437,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                         facts.add_to_backend(backend)
                 control.ground(parts=parts)
                 self.next_transform_program = None
-                with gc_paused():
-                    control.solve(on_model=self._on_transform_model)
+                control.solve(on_model=self._on_transform_model)
                 if self._pending_source_changes:
                     self._re_reify_changed_subtrees(self._pending_source_changes)
                     self._pending_source_changes = {}
