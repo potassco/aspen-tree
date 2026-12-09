@@ -13,6 +13,8 @@
   ordering edits without child indices
 - the transformation no longer includes `child_index/2` implicitly: encodings
   using it must include `@aspen/generic/derived_predicates/child_index.lp`
+- speed up messages about nodes (logs, exceptions), whose cost grew with the
+  size of the source, and processing the results of transformation steps
 - references to symbols that are not nodes are reported as "Expected a node
   identifier, found ..."
 

@@ -7,7 +7,7 @@ import tree_sitter as ts
 from clingo.symbol import Symbol, SymbolType
 
 from aspen.source import Source, source_str
-from aspen.utils.tree_sitter_utils import format_point_span, format_syntax_error
+from aspen.utils.tree_sitter_utils import format_span, format_syntax_error
 
 NodeLocator = Callable[[Symbol], Optional[tuple[Source, ts.Node]]]
 
@@ -123,9 +123,9 @@ class NodeFormatter:
         if located is None:
             return f"{node_symb}: {text}"
         source, first, last = located
-        start, end = first.start_point, last.end_point
-        span = format_point_span(start, end, source.source_bytes, source.encoding)
-        return f"{loc_prefix(source, start, end)}{text}\n{span}"
+        span = format_span(first, last, source.source_bytes, source.encoding)
+        prefix = loc_prefix(source, first.start_point, last.end_point)
+        return f"{prefix}{text}\n{span}"
 
     def node_position(self, node_symb: Symbol) -> tuple[str, int]:
         """Key to sort node(Id) (and span) symbols by their position in

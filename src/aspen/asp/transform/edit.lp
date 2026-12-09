@@ -57,10 +57,13 @@ _aspen_ends(span(node(N), node(M)), N, M) :- _aspen_ref(span(node(N), node(M))).
 _aspen_covers(R, N) :- _aspen_ends(R, N, _).
 _aspen_covers(R, X') :- _aspen_covers(R, X), _aspen_ends(R, _, M), X != M, next_sibling(X, X').
 
-% references must be to nodes
+% references must be to nodes (the check is a separate rule, as the
+% grounder evaluates the script call of the message for every
+% reference otherwise)
+_aspen_not_node(X) :- _aspen_ends(_, N, M), X=(N;M), not node(X).
 aspen(exception(format("Expected a node identifier, found {}.",
                        (@symbol_to_string(X), ())))) :-
-  _aspen_ends(_, N, M), X=(N;M), not node(X).
+  _aspen_not_node(X).
 
 % Ordering: aspen(comes_before(E1, E2)) means that edit E1 must be
 % applied before edit E2 for the text of E2 to be correct.

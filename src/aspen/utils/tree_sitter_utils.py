@@ -578,15 +578,24 @@ def _expected_hint(language: ts.Language, node: ts.Node) -> list[str]:
 
 def format_node_span(node: ts.Node, source_bytes: bytes, encoding: str) -> str:
     """Render the source line(s) spanned by node, with the span
-    underlined by carets, see format_point_span."""
-    return format_point_span(node.start_point, node.end_point, source_bytes, encoding)
+    underlined by carets, see format_span."""
+    return format_span(node, node, source_bytes, encoding)
 
 
-def format_point_span(
-    start: ts.Point, end: ts.Point, source_bytes: bytes, encoding: str
-) -> str:
-    """Render the source line(s) between the start and end points,
-    with the span underlined by carets.
+def _line_at(source_bytes: bytes, byte: int, encoding: str) -> str:
+    """The line of the source containing the given byte offset,
+    without its line ending (the \r of \r\n line endings is not part
+    of the line shown)."""
+    start = source_bytes.rfind(b"\n", 0, byte) + 1
+    end = source_bytes.find(b"\n", byte)
+    if end == -1:
+        end = len(source_bytes)
+    return source_bytes[start:end].rstrip(b"\r").decode(encoding, errors="replace")
+
+
+def format_span(first: ts.Node, last: ts.Node, source_bytes: bytes, encoding: str) -> str:
+    """Render the source line(s) from the start of node first to the
+    end of node last, with the span underlined by carets.
 
     A span within a single line gets that line, followed by one
     caret-underlined line. A span crossing multiple lines shows its
@@ -594,16 +603,18 @@ def format_point_span(
     line) and its last line (underlined from the start of that line
     to the end column), with a single '...' line in between when the
     span covers more than two lines.
+
+    Only the lines shown are extracted from the source, so that the
+    cost does not depend on the size of the source.
     """
-    # the \r of \r\n line endings is not part of the lines shown
-    lines = [line.rstrip(b"\r") for line in source_bytes.split(b"\n")]
-    first_line = lines[start.row].decode(encoding, errors="replace")
+    start, end = first.start_point, last.end_point
+    first_line = _line_at(source_bytes, first.start_byte, encoding)
     if start.row == end.row:
         width = max(1, end.column - start.column)
         caret = " " * start.column + "^" * width
         return f"{first_line}\n{caret}"
     first_caret = " " * start.column + "^" * max(1, len(first_line) - start.column)
-    last_line = lines[end.row].decode(encoding, errors="replace")
+    last_line = _line_at(source_bytes, last.end_byte, encoding)
     last_caret = "^" * max(1, end.column)
     parts = [first_line, first_caret]
     if end.row > start.row + 1:

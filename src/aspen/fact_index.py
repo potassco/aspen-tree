@@ -56,14 +56,16 @@ def _function(name: bytes, arguments: Sequence[int]) -> int:
 
 
 @contextmanager
-def _gc_paused() -> Iterator[None]:
+def gc_paused() -> Iterator[None]:
     """Pause the cyclic garbage collector.
 
-    Reification allocates many objects, which triggers collections
-    that scan all objects alive, e.g. all facts of the sources and the
-    symbols of a model, making reification during a transformation
-    much slower. The objects allocated do not form cycles, so there is
-    nothing to collect anyway."""
+    Reification and processing the model of a transformation step
+    allocate many objects, which triggers collections that scan all
+    objects alive, e.g. the fact indices of all sources and the symbols
+    of a model, making their cost grow faster than the size of the
+    sources. The objects allocated hardly form cycles, so there is
+    little to collect anyway; any cycles are collected once the
+    collector is resumed."""
     enabled = gc.isenabled()
     gc.disable()
     try:
@@ -152,7 +154,7 @@ class SourceFacts:
         Syntax errors are reified as error/1 and missing/1 facts. The
         root of a whole tree (is_tree_root) has no leaf_text/2 fact.
         """
-        with _gc_paused():
+        with gc_paused():
             return self._reify_subtree(
                 subtree_root, raw_symbol(subtree_root_id), ids, encoding, is_tree_root
             )
