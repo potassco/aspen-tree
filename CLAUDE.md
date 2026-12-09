@@ -36,6 +36,7 @@ nox -Rs test -- tests.test_tree.TestAspenTree.test_path2py
 
 mkdocs serve             # docs (pip install .[doc])
 python benchmarks/metasp.py --copies 1 20 80 --repeat 3   # performance
+python benchmarks/transforms.py --sizes 1 8 --repeat 3    # generated programs
 ```
 
 Tests use `unittest`, not pytest. Coverage must stay at 100%
