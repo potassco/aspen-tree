@@ -1,7 +1,6 @@
 """Module defining the AspenTree class."""
 
 import dataclasses
-import heapq
 import logging
 import sys
 from collections import defaultdict
@@ -18,6 +17,7 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
+from aspen.edit_order import order_edits, position_dependencies
 from aspen.fact_index import SourceFacts, raw_symbol
 from aspen.messages import SPAN_EDIT_KINDS, NodeFormatter, is_span, syntax_error_message
 from aspen.source import Source, StringEncoding
@@ -670,60 +670,29 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         order. We edit (children of) replacement nodes before the
         target node of any given derived edit fact.
 
-        Among the edits whose dependencies are applied, the one at the
-        latest position is applied next, so that the edits of a source
-        are applied from its end towards its start as far as possible,
-        which its EditBuffer handles in linear time. At the same
-        position, appends (of inner nodes first) are applied before
-        prepends (of outer nodes first), so that their texts end up in
-        this order, and before replacements (of inner nodes first, so
-        that a replacement of an outer node overwrites them, as when
-        their starts differ).
+        The order is determined by edit_order.order_edits, also
+        applying replacements of nodes ending where an append or
+        prepend inserts its text first (see edit_order).
 
         The edits and dependencies are handled via raw symbols and
         indices, as hashing and accessing clingo.Symbol-s is costly.
         """
         located = self._check_edits(edit_symbols)
         index = {raw_symbol(edit): idx for idx, edit in enumerate(edit_symbols)}
-        successors: list[list[int]] = [[] for _ in edit_symbols]
-        indegree = [0] * len(edit_symbols)
-        for edit, predecessors in deps.items():
-            idx = index[raw_symbol(edit)]
-            for predecessor in predecessors:
-                successors[index[raw_symbol(predecessor)]].append(idx)
-                indegree[idx] += 1
-        # the edits whose dependencies are applied, by source and
-        # position
-        ready: list[tuple[str, int, int, int, int]] = []
-        source_strs: dict[Symbol, str] = {}
-
-        def push(idx: int) -> None:
-            kind, source, nodes = located[idx]
-            source_str_ = source_strs.get(source.id)
-            if source_str_ is None:
-                source_str_ = source_strs[source.id] = str(source.id)
-            start, end = nodes[0].start_byte, nodes[-1].end_byte
-            if kind == "append":
-                entry = (source_str_, -end, 0, -start, idx)
-            elif kind == "prepend":
-                entry = (source_str_, -start, 1, -end, idx)
-            else:
-                entry = (source_str_, -start, 2, end, idx)
-            heapq.heappush(ready, entry)
-
-        for idx, degree in enumerate(indegree):
-            if degree == 0:
-                push(idx)
-        order: list[Symbol] = []
-        while ready:
-            idx = heapq.heappop(ready)[-1]
-            order.append(edit_symbols[idx])
-            for successor in successors[idx]:
-                indegree[successor] -= 1
-                if indegree[successor] == 0:
-                    push(successor)
-        if len(order) < len(edit_symbols):
+        dependencies = [
+            (index[raw_symbol(predecessor)], index[raw_symbol(edit)])
+            for edit, predecessors in deps.items()
+            for predecessor in predecessors
+        ]
+        indices = order_edits(located, dependencies + position_dependencies(located))
+        if indices is None:
+            # the replacements before inserts are left out if they are
+            # incompatible with the dependencies derived by edit.lp
+            indices = order_edits(located, dependencies)
+        if indices is None:
             self._raise_cycle(deps)
+        assert indices is not None
+        order = [edit_symbols[idx] for idx in indices]
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "Topological ordering found for edit symbols: %s",

@@ -255,6 +255,48 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             expected_sources=["a. c.d. b."],
         )
 
+    def test_transform_append_and_replace_last_descendant(self) -> None:
+        """Test that text appended to a node is kept when one of its
+        last descendants, which end where the text is appended, is
+        replaced."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a :- b."],
+            meta_string=(
+                'aspen(replace(node(N),"c")) :- leaf_text(N,"b"). '
+                'aspen(append(node(N),", d")) :- type(N,"body_literal").'
+            ),
+            expected_sources=["a :- c, d."],
+        )
+
+    def test_transform_prepend_and_replace_previous_sibling(self) -> None:
+        """Test that text prepended to a node is kept when its previous
+        sibling, which ends where the text is prepended, is replaced."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(replace(node(N),"x.")) :- type(N,"rule"), next_sibling(N,_). '
+                'aspen(prepend(node(N),"y. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["x.y. b."],
+        )
+
+    def test_transform_replace_before_prepend_conflicting_with_template(self) -> None:
+        """Test that applying a replacement of a node before a prepend
+        to its next sibling is left out if the replacement inserts the
+        next sibling, which requires the prepend to be applied first."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(replace(node(N),format("{} ",(node(M),())))) :- '
+                'type(N,"rule"), next_sibling(N,M). '
+                'aspen(prepend(node(N),"c. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["b. b."],
+        )
+
     def test_transform_spanning_ancestor(self) -> None:
         """Test that transformation succeeds when editing a node which
         has ancestors that span the same byte range."""

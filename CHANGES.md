@@ -23,6 +23,9 @@
   they start at the same position, and text appended to a node comes before
   text prepended to its next sibling, as in `mutate` templates (both depended
   on the order the edits were found in before)
+- fix text appended to a node being lost when one of its last descendants was
+  replaced, and text prepended to a node being lost when its previous sibling
+  was replaced without whitespace in between
 - references to symbols that are not nodes are reported as "Expected a node
   identifier, found ..."
 
