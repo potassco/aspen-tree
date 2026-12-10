@@ -30,6 +30,8 @@
   of symbols via the C API of clingo
 - speed up rendering templates that repeat parts, such as the `mutate`
   templates of `compile_pools.lp`, by locating and rendering each part once
+- speed up applying many edits, by locating the target of each edit once unless
+  the edits applied before it changed its nodes
 - a replacement of a node overwrites the replacement of a node spanning the
   same text inside it, such as its only child, which depended on the order of
   the edits in the model before

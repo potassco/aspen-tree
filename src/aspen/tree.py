@@ -17,7 +17,12 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
-from aspen.edit_order import nesting_dependencies, order_edits, position_dependencies
+from aspen.edit_order import (
+    LocatedEdit,
+    nesting_dependencies,
+    order_edits,
+    position_dependencies,
+)
 from aspen.fact_index import SourceFacts, raw_symbol
 from aspen.messages import (
     EDIT_KINDS,
@@ -644,8 +649,8 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         if len(error_msgs) > 0:
             raise TransformError("\n".join(error_msgs))
 
-        sorted_edit_symbols = self._topological_sort_edits(edit_symbols, deps)
-        edited_sources.update(self._edit_sources_from_symbs(sorted_edit_symbols))
+        sorted_edits = self._topological_sort_edits(edit_symbols, deps)
+        edited_sources.update(self._edit_sources_from_symbs(sorted_edits))
         self._reparse_edited_sources(edited_sources)
         return False
 
@@ -672,7 +677,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
 
     def _topological_sort_edits(
         self, edit_symbols: Sequence[Symbol], deps: dict[RawSymbol, List[RawSymbol]]
-    ) -> Sequence[Symbol]:
+    ) -> list[tuple[Symbol, LocatedEdit]]:
         """Toplogically sort edits, so they are processed in correct
         order. We edit (children of) replacement nodes before the
         target node of any given derived edit fact.
@@ -703,11 +708,11 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         if indices is None:
             self._raise_cycle(deps)
         assert indices is not None
-        order = [edit_symbols[idx] for idx in indices]
+        order = [(edit_symbols[idx], located[idx]) for idx in indices]
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "Topological ordering found for edit symbols: %s",
-                " -> ".join([str(s) for s in order]),
+                " -> ".join([str(s) for s, _ in order]),
             )
         return order
 
@@ -735,19 +740,17 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             raise ValueError(msg) from exc
         raise RuntimeError("Code should be unreachable.")  # nocoverage
 
-    def _check_edits(
-        self, edit_symbols: Sequence[Symbol]
-    ) -> list[tuple[str, Source, list[ts.Node]]]:
+    def _check_edits(self, edit_symbols: Sequence[Symbol]) -> list[LocatedEdit]:
         """Check that the edits are applicable together, raising a
         ValueError describing every problem otherwise: each node may
         have at most one edit of each kind (where a replacement of a
         span counts as one of each of its nodes), and a node in a
         replaced span may only be prepended to if it is the first
-        one, and appended to if it is the last one. Return the kind of
-        each edit, and the source and nodes of its target."""
+        one, and appended to if it is the last one. Return the edits
+        located (see edit_order.LocatedEdit)."""
         # accessing the attributes of a symbol is costly (relatively
         # speaking), so each is accessed once
-        located: list[tuple[str, Source, list[ts.Node]]] = []
+        located: list[LocatedEdit] = []
         targets: dict[int, tuple[Source, list[ts.Node]]] = {}
         symbols = self._symbols
         for edit in edit_symbols:
@@ -771,10 +774,11 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             target_nodes = targets.get(raw_target)
             if target_nodes is None:
                 target_nodes = targets[raw_target] = self._formatter.locate_target(target)
-            located.append((kind, *target_nodes))
+            source, nodes = target_nodes
+            located.append((kind, source, nodes, nodes[0].start_byte, nodes[-1].end_byte))
         # the edits of each kind of each node, by the node
         node_edits: defaultdict[tuple[ts.Node, str], list[int]] = defaultdict(list)
-        for idx, (kind, _, nodes) in enumerate(located):
+        for idx, (kind, _, nodes, _, _) in enumerate(located):
             for node in nodes:
                 node_edits[(node, kind)].append(idx)
         conflicts = {
@@ -783,7 +787,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             if len(edits) > 1
         }
         messages = [self._conflict_message(edits) for edits in conflicts]
-        for idx, (kind, _, nodes) in enumerate(located):
+        for idx, (kind, _, nodes, _, _) in enumerate(located):
             if kind == "replace":
                 continue
             node = nodes[0]
@@ -837,31 +841,45 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             ]
         )
 
-    def _edit_sources_from_symbs(self, edit_symbols: Sequence[Symbol]) -> set[Symbol]:
+    def _edit_sources_from_symbs(
+        self, edits: Sequence[tuple[Symbol, LocatedEdit]]
+    ) -> set[Symbol]:
         """Apply edits to tree according to operations given in
         edit_symbols, and return dictionary who's keys are source
         symbols that have been edited, and the values are a set of
         additional changed ranges that will not (necessarily) be
         detected by tree-sitter when re-parsing after the edit.
 
-        The edited symbols must first be sorted via
+        The edits, along with where their targets were located before
+        applying any of them, must first be sorted via
         _topological_sort_edits.
 
         """
         edited_sources: set[Symbol] = set()
         try:
-            self._apply_edits(edit_symbols, edited_sources)
+            self._apply_edits(edits, edited_sources)
         finally:
             for source_symb in edited_sources:
                 self.sources[source_symb].current_bytes()
         return edited_sources
 
     def _apply_edits(
-        self, edit_symbols: Sequence[Symbol], edited_sources: set[Symbol]
+        self, edits: Sequence[tuple[Symbol, LocatedEdit]], edited_sources: set[Symbol]
     ) -> None:
         """Apply the edits, adding the sources edited to edited_sources.
-        The bytes of the sources are edited via their edit buffers."""
-        for symb in edit_symbols:
+        The bytes of the sources are edited via their edit buffers.
+
+        The target of an edit is located again only if it does not end
+        before the start of the edits applied to its source so far:
+        the nodes before it are unchanged by editing the tree, so
+        where they were located before applying any edit is still
+        valid. As the edits are applied from the end of each source
+        towards its start as far as possible, most are not located
+        again. Text inserted at the end of a node extends it, so a
+        node ending where an edit starts is located again."""
+        # the start of the first edit applied to each source so far
+        edited_from: dict[int, int] = {}
+        for symb, (_, located_source, located_nodes, _, located_end) in edits:
             logger.info("Processing edit symbol: %s.", symb)
             function = self._symbols.function(symb)
             assert function is not None
@@ -869,7 +887,10 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             target_symb, template_symb = to_symbol(function[1][0]), to_symbol(
                 function[1][1]
             )
-            target_source, target_nodes = self._formatter.locate_target(target_symb)
+            if located_end < edited_from.get(id(located_source), located_end + 1):
+                target_source, target_nodes = located_source, located_nodes
+            else:
+                target_source, target_nodes = self._formatter.locate_target(target_symb)
             insert_text = self._formatter.template_symb2str(template_symb)
             logger.debug("Evaluted template of edit symbol: '%s'", insert_text)
             insert_bytes = bytes(insert_text, target_source.encoding)
@@ -896,6 +917,9 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
                 edit_range = calc_node_prepend_range(first, insert_bytes)
             target_source.tree.edit(*edit_range)
             self._formatter.forget_located()
+            edited_from[id(target_source)] = min(
+                edit_range[0], edited_from.get(id(target_source), edit_range[0])
+            )
             edited_sources.add(target_source.id)
             target_source.edit(edit_range[0], edit_range[1], insert_bytes)
             if logger.isEnabledFor(logging.INFO):

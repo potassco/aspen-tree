@@ -29,13 +29,15 @@ import tree_sitter as ts
 
 from aspen.source import Source
 
-# the kind of an edit, and the source and nodes of its target
-LocatedEdit = tuple[str, Source, list[ts.Node]]
+# the kind of an edit, the source and nodes of its target, and the
+# start and end of the nodes (which are read once, as reading them from
+# tree-sitter nodes takes time)
+LocatedEdit = tuple[str, Source, list[ts.Node], int, int]
 
 
-def _insert_position(kind: str, nodes: list[ts.Node]) -> int:
+def _insert_position(kind: str, start: int, end: int) -> int:
     """The position at which an append or prepend inserts its text."""
-    return nodes[-1].end_byte if kind == "append" else nodes[0].start_byte
+    return end if kind == "append" else start
 
 
 def _depth(node: ts.Node) -> int:
@@ -54,9 +56,9 @@ def nesting_dependencies(edits: Sequence[LocatedEdit]) -> list[tuple[int, int]]:
     replaces, so that B overwrites A (as for replacements of nodes
     inside others starting at the same position, see order_edits)."""
     same_text: defaultdict[tuple[int, int, int], list[int]] = defaultdict(list)
-    for idx, (kind, source, nodes) in enumerate(edits):
+    for idx, (kind, source, _, start, end) in enumerate(edits):
         if kind == "replace":
-            same_text[(id(source), nodes[0].start_byte, nodes[-1].end_byte)].append(idx)
+            same_text[(id(source), start, end)].append(idx)
     dependencies: list[tuple[int, int]] = []
     for replaces in same_text.values():
         if len(replaces) > 1:
@@ -69,22 +71,23 @@ def position_dependencies(edits: Sequence[LocatedEdit]) -> list[tuple[int, int]]
     """The pairs (R, I) of a replacement R of nodes ending where the
     append or prepend I inserts its text, see the module docstring."""
     replaced_ends: defaultdict[tuple[int, int], list[int]] = defaultdict(list)
-    for idx, (kind, source, nodes) in enumerate(edits):
+    for idx, (kind, source, _, _, end) in enumerate(edits):
         if kind == "replace":
-            replaced_ends[(id(source), nodes[-1].end_byte)].append(idx)
+            replaced_ends[(id(source), end)].append(idx)
     return [
         (replace, idx)
-        for idx, (kind, source, nodes) in enumerate(edits)
+        for idx, (kind, source, _, start, end) in enumerate(edits)
         if kind != "replace"
-        for replace in replaced_ends.get((id(source), _insert_position(kind, nodes)), [])
+        for replace in replaced_ends.get(
+            (id(source), _insert_position(kind, start, end)), []
+        )
     ]
 
 
 def _key(edit: LocatedEdit, source_str: str, idx: int) -> tuple[str, int, int, int, int]:
     """The key of an edit for ordering edits whose dependencies are
     applied, see order_edits."""
-    kind, _, nodes = edit
-    start, end = nodes[0].start_byte, nodes[-1].end_byte
+    kind, _, _, start, end = edit
     if kind == "append":
         return source_str, -end, 0, -start, idx
     if kind == "prepend":
