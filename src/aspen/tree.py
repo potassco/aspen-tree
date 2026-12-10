@@ -26,7 +26,7 @@ from aspen.messages import (
     syntax_error_message,
 )
 from aspen.source import Source, StringEncoding
-from aspen.symbols import SymbolReader, to_symbol
+from aspen.symbols import NodeId, RawSymbol, SymbolReader, to_symbol
 from aspen.utils.include_resolver import resolve_meta_encoding_file, rewrite_includes
 from aspen.utils.log import get_clingo_logger, get_logger, get_ts_logger
 from aspen.utils.tree_sitter_utils import (
@@ -488,7 +488,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         edit_symbols: list[Symbol] = []
         next_transform_symbols: list[Symbol] = []
         # the raw edits that must be applied before each raw edit
-        deps: defaultdict[int, list[int]] = defaultdict(list)
+        deps: defaultdict[RawSymbol, list[RawSymbol]] = defaultdict(list)
         error_msgs: list[str] = []
         edited_sources: set[Symbol] = set()
 
@@ -671,7 +671,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             self._pending_source_changes = source_changes
 
     def _topological_sort_edits(
-        self, edit_symbols: Sequence[Symbol], deps: dict[int, List[int]]
+        self, edit_symbols: Sequence[Symbol], deps: dict[RawSymbol, List[RawSymbol]]
     ) -> Sequence[Symbol]:
         """Toplogically sort edits, so they are processed in correct
         order. We edit (children of) replacement nodes before the
@@ -711,7 +711,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             )
         return order
 
-    def _raise_cycle(self, deps: dict[int, List[int]]) -> None:
+    def _raise_cycle(self, deps: dict[RawSymbol, List[RawSymbol]]) -> None:
         """Raise a ValueError describing a cycle of the dependencies."""
         try:
             TopologicalSorter(
@@ -950,7 +950,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             # indices of the following changes of a parent, which come
             # after each other in the order of the old tree, shifted.
             parents = [facts.node_at_path(change.old_parent_path) for change in changes]
-            shifts: defaultdict[int, int] = defaultdict(int)
+            shifts: defaultdict[NodeId, int] = defaultdict(int)
             for parent, change in zip(parents, changes):
                 if logger.isEnabledFor(logging.DEBUG):  # nocoverage
                     logger.debug("%s", describe_change(change))
@@ -964,7 +964,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         source: Source,
         facts: SourceFacts,
         change: Change,
-        parent: int,
+        parent: NodeId,
         start: int,
     ) -> None:
         """Replace the facts of the old siblings of a change, which are

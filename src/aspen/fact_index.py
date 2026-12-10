@@ -31,6 +31,8 @@ from clingo import _internal
 from clingo.backend import Backend
 from clingo.symbol import Symbol
 
+from aspen.symbols import NodeId, RawFact, RawSymbol
+
 # the cffi module of clingo, as imported by clingo
 _ffi = _internal._ffi  # type: ignore[attr-defined]
 _lib = _internal._lib  # type: ignore[attr-defined]
@@ -40,14 +42,14 @@ _create_string = _lib.clingo_symbol_create_string
 
 # string symbols by text; the texts of strings recur (types, field
 # names, leaf texts), and clingo keeps string symbols alive forever
-_STRINGS: dict[str, int] = {}
+_STRINGS: dict[str, RawSymbol] = {}
 
 # the parent of a node not linked to a parent (raw symbols are not
 # negative)
-_NO_PARENT = -1
+_NO_PARENT = NodeId(RawSymbol(-1))
 
 
-def _string(text: str) -> int:
+def _string(text: str) -> RawSymbol:
     """The raw string symbol with the given text."""
     raw = _STRINGS.get(text)
     if raw is None:
@@ -57,18 +59,31 @@ def _string(text: str) -> int:
     return raw
 
 
-def _function(name: bytes, arguments: Sequence[int]) -> int:
-    """The raw function symbol with the given name and raw arguments."""
+def _function(name: bytes, arguments: Sequence[RawSymbol]) -> RawFact:
+    """The raw fact with the given predicate name and raw arguments."""
     result = _ffi.new("clingo_symbol_t*")
     _internal._handle_error(
         _create_function(name, list(arguments), len(arguments), True, result)
     )
-    return int(result[0])
+    fact: RawFact = result[0]
+    return fact
 
 
-def raw_symbol(symbol: Symbol) -> int:
+# The raw forms of symbols are assigned to annotated variables rather
+# than wrapped into their NewType, which would add a function call
+# (raw_node_id is called for every reified node).
+
+
+def raw_symbol(symbol: Symbol) -> RawSymbol:
     """The raw form of a symbol."""
-    return int(symbol._rep)
+    rep: RawSymbol = symbol._rep
+    return rep
+
+
+def raw_node_id(symbol: Symbol) -> NodeId:
+    """The raw form of a symbol identifying a node."""
+    node: NodeId = symbol._rep
+    return node
 
 
 class SourceFacts:
@@ -79,21 +94,21 @@ class SourceFacts:
     def __init__(self) -> None:
         # dicts keep the insertion order, and allow removing facts in
         # constant time
-        self._facts: dict[int, None] = {}
-        # the parent of each node
-        self._parent: dict[int, int] = {}
+        self._facts: dict[RawFact, None] = {}
+        # the parent of each node, also indexing which nodes exist
+        self._parent: dict[NodeId, NodeId] = {}
         # the children of each node that has (or had) children
-        self._children: dict[int, tuple[int, ...]] = {}
+        self._children: dict[NodeId, tuple[NodeId, ...]] = {}
         # the facts describing each node: its attributes, and its
         # child/2 and field/2 facts
-        self._own: dict[int, tuple[int, ...]] = {}
+        self._own: dict[NodeId, tuple[RawFact, ...]] = {}
         # the next_sibling/2 fact linking a node to its next sibling
-        self._next_sibling: dict[int, int] = {}
-        self.root: Optional[int] = None
-        # the positions of the children of parents, computed when a
-        # path through the parent is first needed, and dropped when
-        # its children change
-        self._positions: dict[int, dict[int, int]] = {}
+        self._next_sibling: dict[NodeId, RawFact] = {}
+        self.root: Optional[NodeId] = None
+        # the indices of the children of parents among their siblings,
+        # computed when a path through the parent is first needed, and
+        # dropped when its children change
+        self._positions: dict[NodeId, dict[NodeId, int]] = {}
 
     def __iter__(self) -> Iterator[Symbol]:
         return map(Symbol, self._facts)
@@ -101,13 +116,13 @@ class SourceFacts:
     def __len__(self) -> int:
         return len(self._facts)
 
-    def has_node(self, node: int) -> bool:
+    def has_node(self, node: RawSymbol) -> bool:
         """Whether the node with the given raw identifier is indexed."""
         return node in self._parent
 
     def add(self, fact: Symbol) -> None:
         """Add a fact not describing a node."""
-        self._facts[raw_symbol(fact)] = None
+        self._facts[RawFact(raw_symbol(fact))] = None
 
     def add_to_backend(self, backend: Backend) -> None:
         """Add the facts to a backend of a clingo.Control."""
@@ -133,7 +148,7 @@ class SourceFacts:
         ids: Iterator[Symbol],
         encoding: str,
         is_tree_root: bool = False,
-    ) -> int:
+    ) -> NodeId:
         """Reify the subtree of a tree-sitter node, whose identifier is
         given, taking the identifiers of its descendants from ids, and
         return the raw identifier of its root, which is not linked to a
@@ -153,11 +168,13 @@ class SourceFacts:
         create = _create_function
         args = _ffi.new("clingo_symbol_t[2]")
         result = _ffi.new("clingo_symbol_t*")
-        root_id = raw_symbol(subtree_root_id)
+        # the facts created, read from result
+        fact: RawFact
+        root_id = raw_node_id(subtree_root_id)
         parents[root_id] = _NO_PARENT
         # the nodes to reify, along with the facts linking them to their
         # parent, which are created along with those of their siblings
-        stack: list[tuple[int, ts.Node, list[int]]] = [(root_id, subtree_root, [])]
+        stack: list[tuple[NodeId, ts.Node, list[RawFact]]] = [(root_id, subtree_root, [])]
         # The facts are created inline, as calling a function for each
         # of them adds significantly to the cost of reification.
         while stack:
@@ -210,10 +227,10 @@ class SourceFacts:
                 own_facts[node_id] = tuple(own)
                 continue
             own_facts[node_id] = tuple(own)
-            child_ids: list[int] = []
+            child_ids: list[NodeId] = []
             field_name_for_child = node.field_name_for_child
             for idx, child in enumerate(children):
-                child_id = raw_symbol(next(ids))
+                child_id = raw_node_id(next(ids))
                 parents[child_id] = node_id
                 if child_ids:
                     args[0] = child_ids[-1]
@@ -244,7 +261,7 @@ class SourceFacts:
             children_of[node_id] = tuple(child_ids)
         return root_id
 
-    def node_at_path(self, path: Sequence[int]) -> int:
+    def node_at_path(self, path: Sequence[int]) -> NodeId:
         """The raw identifier of the node reached from the root by
         following the given child indices."""
         if self.root is None:  # nocoverage
@@ -254,7 +271,7 @@ class SourceFacts:
             node = self._children[node][idx]
         return node
 
-    def path_of(self, node: int) -> list[int]:
+    def path_of(self, node: NodeId) -> list[int]:
         """The child indices leading from the root to the node with the
         given raw identifier."""
         parents, positions = self._parent, self._positions
@@ -273,7 +290,7 @@ class SourceFacts:
 
     def replace_children(
         self,
-        parent: int,
+        parent: NodeId,
         start: int,
         count: int,
         new_children: Sequence[tuple[ts.Node, Optional[str]]],
@@ -293,7 +310,7 @@ class SourceFacts:
         if prev_sibling is not None:
             self._unset_next_sibling(prev_sibling)
         self._remove_subtrees(children[start:end])
-        new_ids: list[int] = []
+        new_ids: list[NodeId] = []
         for node, field_name in new_children:
             node_id = self.reify_subtree(node, next(ids), ids, encoding)
             self._parent[node_id] = parent
@@ -312,17 +329,17 @@ class SourceFacts:
         self._children[parent] = children[:start] + tuple(new_ids) + children[end:]
         self._positions.pop(parent, None)
 
-    def _set_next_sibling(self, node: int, next_sibling: int) -> None:
+    def _set_next_sibling(self, node: NodeId, next_sibling: NodeId) -> None:
         fact = _function(b"next_sibling", (node, next_sibling))
         self._next_sibling[node] = fact
         self._facts[fact] = None
 
-    def _unset_next_sibling(self, node: int) -> None:
+    def _unset_next_sibling(self, node: NodeId) -> None:
         fact = self._next_sibling.pop(node, None)
         if fact is not None:
             del self._facts[fact]
 
-    def _remove_subtrees(self, roots: Sequence[int]) -> None:
+    def _remove_subtrees(self, roots: Sequence[NodeId]) -> None:
         facts, parents, children_of, own_facts = (
             self._facts,
             self._parent,

@@ -7,7 +7,7 @@ import tree_sitter as ts
 from clingo.symbol import Symbol
 
 from aspen.source import Source, source_str
-from aspen.symbols import SymbolReader, to_symbol
+from aspen.symbols import RawSymbol, SymbolReader, to_symbol
 from aspen.utils.tree_sitter_utils import format_span, format_syntax_error
 
 NodeLocator = Callable[[Symbol], Optional[tuple[Source, ts.Node]]]
@@ -342,14 +342,16 @@ class NodeFormatter:
         base: Symbol,
         base_nodes: list[ts.Node],
         original: bool,
-    ) -> dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]]:
+    ) -> dict[tuple[RawSymbol, str], tuple[Symbol, Symbol, list[ts.Node], int]]:
         """Check the edits of the template symbol symb, which mutates
         the node (or span) base (see _mutate_text), and return, by the
         raw target symbol and kind of each edit, its target and
         template, and the nodes of its target together with their depth
         below the nodes of the base."""
         symbols = self._symbols
-        targets: dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]] = {}
+        targets: dict[
+            tuple[RawSymbol, str], tuple[Symbol, Symbol, list[ts.Node], int]
+        ] = {}
         for edit in edits:
             function = symbols.function(edit)
             kind = None if function is None else EDIT_KINDS.get(function[0])
@@ -398,10 +400,10 @@ class NodeFormatter:
     def _check_inside_replaced(  # pylint: disable=too-many-arguments
         self,
         symb: Symbol,
-        replaced_key: tuple[int, str],
+        replaced_key: tuple[RawSymbol, str],
         replaced_symb: Symbol,
         replaced: list[ts.Node],
-        targets: dict[tuple[int, str], tuple[Symbol, Symbol, list[ts.Node], int]],
+        targets: dict[tuple[RawSymbol, str], tuple[Symbol, Symbol, list[ts.Node], int]],
     ) -> None:
         """Check that no target of an edit of the template symbol symb
         is inside the nodes replaced by the edit with the given key,

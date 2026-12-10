@@ -13,7 +13,7 @@ SymbolReader may only be used by one thread at a time; each AspenTree
 has its own.
 """
 
-from typing import Optional
+from typing import NewType, Optional
 
 # pylint: disable=protected-access
 from clingo import _internal
@@ -31,7 +31,15 @@ _FUNCTION = _lib.clingo_symbol_type_function
 _STRING = _lib.clingo_symbol_type_string
 
 
-def to_symbol(rep: int) -> Symbol:
+# The raw form of a symbol: the integer that clingo.Symbol wraps.
+RawSymbol = NewType("RawSymbol", int)
+# A raw symbol that identifies a node: N in node(N), child(N, M) etc.
+NodeId = NewType("NodeId", RawSymbol)
+# A raw symbol that is a fact (an atom) reifying a source, e.g. node(N).
+RawFact = NewType("RawFact", RawSymbol)
+
+
+def to_symbol(rep: RawSymbol) -> Symbol:
     """The clingo.Symbol of a raw symbol."""
     return Symbol(rep)  # type: ignore[no-untyped-call]
 
@@ -45,7 +53,7 @@ class SymbolReader:
         self._size = _ffi.new("size_t*")
         self._bool = _ffi.new("bool*")
 
-    def _raw_arguments(self, rep: int) -> list[int]:
+    def _raw_arguments(self, rep: RawSymbol) -> list[RawSymbol]:
         """The raw arguments of a function symbol."""
         if not _symbol_arguments(rep, self._arguments, self._size):  # nocoverage
             _internal._handle_error(False)
@@ -53,7 +61,7 @@ class SymbolReader:
         # the arguments of a symbol without arguments are NULL
         return _ffi.unpack(self._arguments[0], size) if size else []
 
-    def function(self, symbol: Symbol) -> Optional[tuple[bytes, list[int]]]:
+    def function(self, symbol: Symbol) -> Optional[tuple[bytes, list[RawSymbol]]]:
         """The name and raw arguments of a positive function symbol
         (including tuples, whose name is empty), or None for other
         symbols."""
@@ -78,13 +86,13 @@ class SymbolReader:
         function = self.function(symbol)
         return function is not None and function[0] == name and len(function[1]) == arity
 
-    def node_id(self, symbol: Symbol) -> Optional[int]:
+    def node_id(self, symbol: Symbol) -> Optional[NodeId]:
         """The raw identifier N of a symbol node(N), or None if the
         symbol is not of this form."""
         function = self.function(symbol)
         if function is None or function[0] != b"node" or len(function[1]) != 1:
             return None
-        return function[1][0]
+        return NodeId(function[1][0])
 
     def is_span(self, symbol: Symbol) -> bool:
         """Whether symbol is of the form span(node(N), node(M))."""
