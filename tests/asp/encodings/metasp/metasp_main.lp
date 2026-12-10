@@ -3,8 +3,6 @@
 #include "./metasp_extract_type_info.lp".
 #include "./metasp_print_externals.lp".
 #include "./metasp_rewrite_show.lp".
-#include "@aspen/clingo/derived_predicates/symbol_signature.lp".
-#include "@aspen/clingo/derived_predicates/named_child_index.lp".
 #include "@aspen/generic/queries/descendant.lp".
 
 #program metasp_preprocess.
@@ -24,11 +22,18 @@ root_symbol(N) :- macro_root_symbol(N).
 
 symbol_signature(N,(Name,Arity)) :-
   metasp_symbol(N), child(N,M), type(M,"terms"), field(M,"arguments"),
-  MaxIdx = #max{ Idx : child(M,L), named_child_index(L,Idx) }, Arity=MaxIdx+1,
+  MaxIdx = #max{ Idx : child(M,L), metasp_child_index(L,Idx) }, Arity=MaxIdx+1,
   child(N,J), type(J,"identifier"), field(J,"name"), leaf_text(J,Name).
 
 symbol_signature(N,(Name,0)) :-
   metasp_symbol(N), #false: child(N,M), type(M,"terms");
+  child(N,J), type(J,"identifier"), field(J,"name"), leaf_text(J,Name).
+
+% Of clingo atoms and terms, only the signatures of constants are
+% needed (the variables of macros), which need no child positions.
+symbol(N) :- type(N,("symbolic_atom";"function")).
+symbol_signature(N,(Name,0)) :-
+  symbol(N), #false: child(N,M), type(M,"terms");
   child(N,J), type(J,"identifier"), field(J,"name"), leaf_text(J,Name).
 
 metasp_atom_type(N, TypeName) :-
@@ -49,7 +54,7 @@ metasp_atom_allowed_occurrence(N,"directive") :-
 
 metasp_operand(N,Idx,O) :-
   metasp_symbol(N), child(N,M), type(M,"terms"),
-  child(M,O), named_child_index(O,Idx).
+  child(M,O), metasp_child_index(O,Idx).
 
 % deterine occurrences of symbols in program.
 % note: we do not count negated literals as head occurences

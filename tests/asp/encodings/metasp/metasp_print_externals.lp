@@ -1,5 +1,8 @@
+#program metasp_preprocess.
+% included in the program part using it, so that later steps do not
+% ground it; the part is set again, as clingo continues in the base
+% part after an include
 #include "@aspen/generic/queries/make_list.lp".
-
 #program metasp_preprocess.
 
 aspen(query(make_list(Head, node(Body), Body))) :- ext_body(Head, Body).
