@@ -98,11 +98,16 @@ subcommand.
 :   Reify the unnamed nodes of this kind, their text such as `;`, but no
     other unnamed nodes. May be repeated.
 
+`--no-fields`
+:   Do not reify the fields of children (`field/2`), which is faster, if
+    the meta-encodings do not need them. Fields are reified by default.
+
 ## `aspen reify`
 
 ```
 aspen reify [-l NAME] [-e {utf8,utf16}] [--allow-syntax-errors]
-            [--unnamed-nodes {all,none}] [--unnamed-node KIND] SOURCE[@LANG] ...
+            [--unnamed-nodes {all,none}] [--unnamed-node KIND] [--no-fields]
+            SOURCE[@LANG] ...
 ```
 
 Parses the sources and prints the facts representing them to standard
@@ -122,7 +127,7 @@ type(0,"source_file").
 
 ```
 aspen transform [-l NAME] [-e {utf8,utf16}] [--allow-syntax-errors]
-                [--unnamed-nodes {all,none}] [--unnamed-node KIND]
+                [--unnamed-nodes {all,none}] [--unnamed-node KIND] [--no-fields]
                 [-f PATH] [-s STRING] [-p NAME(ARGS)] [-c OPTIONS] [--facts]
                 SOURCE[@LANG][:DEST] ...
 ```

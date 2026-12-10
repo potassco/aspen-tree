@@ -155,7 +155,8 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     out makes reification and transformation faster. Nodes left out
     have no facts at all, next_sibling/2 then links each reified node
     to the next reified one, and child_index/2 counts only reified
-    nodes; paths still count all nodes.
+    nodes; paths still count all nodes. Similarly, the fields of
+    children (field/2) are reified unless reify_fields is False.
     """
 
     def __init__(
@@ -167,6 +168,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         raise_syntax_errors: bool = True,
         *,
         reify_unnamed: Union[bool, Iterable[str]] = True,
+        reify_fields: bool = True,
     ):
         self.sources: dict[Symbol, Source] = {}
         self.default_language = default_language
@@ -176,6 +178,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self._source_facts: dict[Symbol, SourceFacts] = {}
         self._facts_outdated = False
         self._unnamed = _unnamed_kinds(reify_unnamed)
+        self._fields = reify_fields
         self.next_transform_program: Optional[tuple[str, Sequence[Symbol]]] = None
         self.textio_symbols = {} if textio_symbols is None else textio_symbols
         self._id_generator = id_counter() if id_generator is None else id_generator
@@ -208,6 +211,19 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         unnamed = _unnamed_kinds(reify_unnamed)
         if unnamed != self._unnamed:
             self._unnamed = unnamed
+            self._facts_outdated = True
+
+    @property
+    def reify_fields(self) -> bool:
+        """Whether the fields of children are reified (field/2).
+        Changing it reifies all sources anew when their facts are next
+        needed."""
+        return self._fields
+
+    @reify_fields.setter
+    def reify_fields(self, reify_fields: bool) -> None:
+        if reify_fields != self._fields:
+            self._fields = reify_fields
             self._facts_outdated = True
 
     @property
@@ -391,7 +407,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> SourceFacts:
         """Reify tree-sitter tree into a set of facts."""
         logger.info("Reifying parse tree of source %s.", source.id)
-        facts = SourceFacts(self._unnamed)
+        facts = SourceFacts(self._unnamed, self._fields)
         root_node = tree.root_node
         if source.parser.language is None:  # nocoverage
             raise ValueError(f"Parser of source should not be None: {source}.")

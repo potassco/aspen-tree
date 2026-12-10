@@ -68,6 +68,14 @@ def _add_source_arguments(subparser: ArgumentParser, source_help: str) -> None:
             "no others; may be repeated"
         ),
     )
+    subparser.add_argument(
+        "--no-fields",
+        action="store_true",
+        help=(
+            "do not reify the fields of children (field/2), which is faster, "
+            "if the meta-encodings do not need them [default: reify them]"
+        ),
+    )
 
 
 def _add_reify_parser(subparsers: "_SubParsersAction[ArgumentParser]") -> None:

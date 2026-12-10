@@ -39,6 +39,7 @@ def _reify_namespace(**overrides: object) -> Namespace:
         "allow_syntax_errors": False,
         "unnamed_nodes": None,
         "unnamed_node": [],
+        "no_fields": False,
     }
     defaults.update(overrides)
     return Namespace(**defaults)
@@ -52,6 +53,7 @@ def _transform_namespace(**overrides: object) -> Namespace:
         "allow_syntax_errors": False,
         "unnamed_nodes": None,
         "unnamed_node": [],
+        "no_fields": False,
         "meta_file": None,
         "meta_string": None,
         "program": "base",
@@ -328,6 +330,17 @@ class TestCmdReify(TestCaseWithRedirectedLogs):
             output = buf.getvalue()
         self.assertIn('leaf_text(3,":-").', output)
         self.assertNotIn('"."', output)
+
+    def test_cmd_reify_no_fields(self) -> None:
+        """Test that cmd_reify leaves out fields as asked."""
+        args = _reify_namespace(source=["-"], no_fields=True)
+        buf = io.StringIO()
+        with patch.object(sys, "stdin") as mock_stdin:
+            mock_stdin.buffer = io.BytesIO(b"a :- b.")
+            with redirect_stdout(buf):
+                cmd_reify(args)
+        self.assertIn("child(", buf.getvalue())
+        self.assertNotIn("field(", buf.getvalue())
 
     def test_cmd_reify_stdin(self) -> None:
         """Test that cmd_reify also accepts '-' for stdin."""

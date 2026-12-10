@@ -127,6 +127,37 @@ class TestReifyUnnamed(TestCaseWithRedirectedLogs):
                 )
 
 
+class TestReifyFields(TestCaseWithRedirectedLogs):
+    """Test the reify_fields option of AspenTree."""
+
+    def test_fields(self) -> None:
+        """Test that fields are reified by default, and not if
+        reify_fields is False, also after changing the option and in a
+        transformation."""
+        program = "a :- b.\n"
+        tree = AspenTree(default_language=clingo_lang)
+        tree.parse(program)
+        self.assertTrue(tree.reify_fields)
+        with_fields = {str(fact) for fact in tree.facts}
+        self.assertTrue(any(fact.startswith("field(") for fact in with_fields))
+        tree.reify_fields = True
+        self.assertEqual({str(fact) for fact in tree.facts}, with_fields)
+        tree.reify_fields = False
+        self.assertFalse(tree.reify_fields)
+        self.assertFalse(any(fact.name == "field" for fact in tree.facts))
+        tree = AspenTree(default_language=clingo_lang, reify_fields=False)
+        source = tree.parse(program)
+        tree.transform(
+            meta_string='aspen(replace(node(N), "c(1)")) :- leaf_text(N, "b").'
+        )
+        self.assertFalse(any(fact.name == "field" for fact in tree.facts))
+        fresh = AspenTree(default_language=clingo_lang, reify_fields=False)
+        fresh_source = fresh.parse("a :- c(1).\n")
+        self.assertEqual(
+            canonical_facts(tree, source), canonical_facts(fresh, fresh_source)
+        )
+
+
 @dataclass
 class StubNode:
     """A node of a tree, with the attributes of tree-sitter nodes that

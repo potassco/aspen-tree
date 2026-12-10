@@ -82,6 +82,13 @@ Then
 - unnamed nodes that are missing (`missing/1`) or extra (`extra/1`) are
   always reified.
 
+## Fields
+
+Fields (`field/2`) are reified by default. Encodings that do not use
+them, nor bundled encodings using them (such as `symbol_signature/2`),
+can leave them out with `--no-fields` (`reify_fields=False` in Python),
+which makes reification and transformations faster.
+
 ## Syntax errors
 
 By default, aspen-tree reports syntax errors of the sources as errors, both

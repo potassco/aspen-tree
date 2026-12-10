@@ -98,9 +98,13 @@ class SourceFacts:  # pylint: disable=too-many-instance-attributes
     with the facts describing nodes indexed by node identifier. Node
     identifiers and facts are kept as raw symbols."""
 
-    def __init__(self, unnamed: Optional[frozenset[str]] = None) -> None:
+    def __init__(
+        self, unnamed: Optional[frozenset[str]] = None, fields: bool = True
+    ) -> None:
         # the kinds of unnamed nodes to reify (None: all)
         self.unnamed = unnamed
+        # whether to reify the fields of children (field/2)
+        self.fields = fields
         # the nodes that are indexed but not reified
         self._dropped: set[NodeId] = set()
         # dicts keep the insertion order, and allow removing facts in
@@ -203,6 +207,7 @@ class SourceFacts:  # pylint: disable=too-many-instance-attributes
         root_id = raw_node_id(subtree_root_id)
         parents[root_id] = _NO_PARENT
         all_unnamed = self.unnamed is None
+        fields = self.fields
         reifies, dropped = self.reifies, self._dropped
         # the nodes to reify, along with the facts linking them to their
         # parent, which are created along with those of their siblings,
@@ -306,7 +311,7 @@ class SourceFacts:  # pylint: disable=too-many-instance-attributes
                 fact = result[0]
                 facts[fact] = None
                 child_own = [fact]
-                field_name = field_name_for_child(idx)
+                field_name = field_name_for_child(idx) if fields else None
                 if field_name is not None:
                     args[0] = child_id
                     args[1] = _string(field_name)
@@ -385,7 +390,7 @@ class SourceFacts:  # pylint: disable=too-many-instance-attributes
             if prev_sibling is not None:
                 self._set_next_sibling(prev_sibling, node_id)
             link = [_function(b"child", (parent, node_id))]
-            if field_name is not None:
+            if field_name is not None and self.fields:
                 link.append(_function(b"field", (node_id, _string(field_name))))
             for fact in link:
                 self._facts[fact] = None

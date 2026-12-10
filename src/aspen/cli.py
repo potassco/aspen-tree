@@ -173,6 +173,7 @@ def cmd_reify(args: Namespace) -> None:
         default_encoding=args.encoding,
         raise_syntax_errors=not args.allow_syntax_errors,
         reify_unnamed=_reify_unnamed(args),
+        reify_fields=not args.no_fields,
     )
     specs = [_parse_source_spec(spec, allow_dest=False) for spec in args.source]
     _parse_sources(tree, specs)
@@ -203,6 +204,7 @@ def cmd_transform(args: Namespace) -> None:
         default_encoding=args.encoding,
         raise_syntax_errors=not args.allow_syntax_errors,
         reify_unnamed=_reify_unnamed(args),
+        reify_fields=not args.no_fields,
     )
     _parse_sources(tree, specs)
     tree.transform(

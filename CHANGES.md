@@ -6,6 +6,8 @@
   `reify_unnamed` option of `AspenTree`) to leave all unnamed nodes, or all but
   those of the given kinds, out of the facts, which makes reification and
   transformations faster for encodings that do not need them
+- add `--no-fields` (the `reify_fields` option of `AspenTree`) to leave fields
+  (`field/2`) out of the facts; they are reified by default
 - speed up re-reification after edits, by locating the changed subtrees via an
   index of the facts of each source instead of a clingo query
 - speed up reification and loading facts into clingo, by creating the facts via

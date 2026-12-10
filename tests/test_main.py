@@ -80,6 +80,9 @@ class TestMain(TestCaseWithRedirectedLogs):
         )
         self.assertEqual(ret.unnamed_nodes, "none")
         self.assertEqual(ret.unnamed_node, [";", ","])
+        self.assertFalse(ret.no_fields)
+        ret = parser.parse_args(["transform", "foo.lp", "--no-fields"])
+        self.assertTrue(ret.no_fields)
 
     def test_parser_reify_language_defaults_to_none(self) -> None:
         """Test that -l/--language is optional: with every source
