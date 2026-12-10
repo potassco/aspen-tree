@@ -9,6 +9,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import ModuleType
+from typing import Optional
 from unittest.mock import patch
 
 from clingo.symbol import Function, Number, String
@@ -19,6 +20,7 @@ from aspen.cli import (
     _parse_program,
     _parse_source_spec,
     _read_source,
+    _reify_unnamed,
     cmd_reify,
     cmd_transform,
     resolve_language,
@@ -35,6 +37,8 @@ def _reify_namespace(**overrides: object) -> Namespace:
         "language": "clingo",
         "encoding": "utf8",
         "allow_syntax_errors": False,
+        "unnamed_nodes": None,
+        "unnamed_node": [],
     }
     defaults.update(overrides)
     return Namespace(**defaults)
@@ -46,6 +50,8 @@ def _transform_namespace(**overrides: object) -> Namespace:
         "language": "clingo",
         "encoding": "utf8",
         "allow_syntax_errors": False,
+        "unnamed_nodes": None,
+        "unnamed_node": [],
         "meta_file": None,
         "meta_string": None,
         "program": "base",
@@ -267,6 +273,32 @@ class TestFormatFacts(TestCaseWithRedirectedLogs):
         self.assertEqual(_format_facts(facts), "a.\nb(1).")
 
 
+class TestReifyUnnamed(TestCaseWithRedirectedLogs):
+    """Test _reify_unnamed."""
+
+    def test_reify_unnamed(self) -> None:
+        """Test the option of AspenTree given by --unnamed-nodes and
+        --unnamed-node."""
+        cases: list[tuple[Optional[str], list[str], object]] = [
+            (None, [], True),
+            ("all", [], True),
+            ("none", [], False),
+            (None, [";", ","], [";", ","]),
+            ("none", [";"], [";"]),
+        ]
+        for nodes, kinds, expected in cases:
+            with self.subTest(nodes=nodes, kinds=kinds):
+                args = Namespace(unnamed_nodes=nodes, unnamed_node=kinds)
+                self.assertEqual(_reify_unnamed(args), expected)
+
+    def test_reify_unnamed_conflict(self) -> None:
+        """Test that --unnamed-node cannot be combined with
+        '--unnamed-nodes all'."""
+        args = Namespace(unnamed_nodes="all", unnamed_node=[";"])
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            _reify_unnamed(args)
+
+
 class TestCmdReify(TestCaseWithRedirectedLogs):
     """Test the `aspen reify` command."""
 
@@ -283,6 +315,19 @@ class TestCmdReify(TestCaseWithRedirectedLogs):
             output = buf.getvalue()
         self.assertIn('language(s(0),"clingo").', output)
         self.assertIn('type(0,"source_file").', output)
+
+    def test_cmd_reify_unnamed(self) -> None:
+        """Test that cmd_reify leaves out the unnamed nodes as asked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source_path = Path(tmp) / "in.lp"
+            source_path.write_text("a :- b.")
+            args = _reify_namespace(source=[str(source_path)], unnamed_node=[":-"])
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                cmd_reify(args)
+            output = buf.getvalue()
+        self.assertIn('leaf_text(3,":-").', output)
+        self.assertNotIn('"."', output)
 
     def test_cmd_reify_stdin(self) -> None:
         """Test that cmd_reify also accepts '-' for stdin."""

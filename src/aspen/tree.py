@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from io import TextIOBase
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Callable, Generator, List, Literal, Optional, Sequence
+from typing import Callable, Generator, Iterable, List, Literal, Optional, Sequence, Union
 
 import tree_sitter as ts
 from clingo.control import Control
@@ -116,6 +116,16 @@ class ParseError(Exception):
         self.sources = list(sources)
 
 
+def _unnamed_kinds(reify_unnamed: Union[bool, Iterable[str]]) -> Optional[frozenset[str]]:
+    """The kinds of unnamed nodes to reify (None: all), as given by
+    the reify_unnamed option of AspenTree."""
+    if reify_unnamed is True:
+        return None
+    if reify_unnamed is False:
+        return frozenset()
+    return frozenset(reify_unnamed)
+
+
 def id_counter(start: int = 0, step: int = 1) -> Generator[Symbol, None, None]:
     """Simple infinite generator that yields clingo Numbers, starting
     from start, with increment given by step."""
@@ -137,6 +147,15 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     special transformation predicates in it's answer sets with the
     fact representation of the tree as input.
 
+    Unnamed nodes (anonymous nodes such as punctuation and keywords,
+    which have no type/2 fact) are reified if reify_unnamed is True
+    (the default); if it is False, they are left out of the facts, and
+    if it is a collection of kinds (the texts of the nodes, such as
+    ";"), only unnamed nodes of these kinds are reified. Leaving them
+    out makes reification and transformation faster. Nodes left out
+    have no facts at all, next_sibling/2 then links each reified node
+    to the next reified one, and child_index/2 counts only reified
+    nodes; paths still count all nodes.
     """
 
     def __init__(
@@ -146,6 +165,8 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         id_generator: Optional[Generator[Symbol, None, None]] = None,
         textio_symbols: Optional[dict[Symbol, TextIOBase]] = None,
         raise_syntax_errors: bool = True,
+        *,
+        reify_unnamed: Union[bool, Iterable[str]] = True,
     ):
         self.sources: dict[Symbol, Source] = {}
         self.default_language = default_language
@@ -154,6 +175,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         # the facts of each source, in the order of the sources
         self._source_facts: dict[Symbol, SourceFacts] = {}
         self._facts_outdated = False
+        self._unnamed = _unnamed_kinds(reify_unnamed)
         self.next_transform_program: Optional[tuple[str, Sequence[Symbol]]] = None
         self.textio_symbols = {} if textio_symbols is None else textio_symbols
         self._id_generator = id_counter() if id_generator is None else id_generator
@@ -171,6 +193,22 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
         self._formatter = NodeFormatter(
             self._locate_node, self._locate_original_node, self._symbols
         )
+
+    @property
+    def reify_unnamed(self) -> Union[bool, frozenset[str]]:
+        """Which unnamed nodes are reified: all (True), none (False) or
+        those of the kinds given. Changing it reifies all sources anew
+        when their facts are next needed."""
+        if self._unnamed is None:
+            return True
+        return self._unnamed or False
+
+    @reify_unnamed.setter
+    def reify_unnamed(self, reify_unnamed: Union[bool, Iterable[str]]) -> None:
+        unnamed = _unnamed_kinds(reify_unnamed)
+        if unnamed != self._unnamed:
+            self._unnamed = unnamed
+            self._facts_outdated = True
 
     @property
     def facts(self) -> List[Symbol]:
@@ -353,7 +391,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     def _reify_ts_tree(self, tree: ts.Tree, source: Source) -> SourceFacts:
         """Reify tree-sitter tree into a set of facts."""
         logger.info("Reifying parse tree of source %s.", source.id)
-        facts = SourceFacts()
+        facts = SourceFacts(self._unnamed)
         root_node = tree.root_node
         if source.parser.language is None:  # nocoverage
             raise ValueError(f"Parser of source should not be None: {source}.")

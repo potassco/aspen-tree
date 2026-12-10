@@ -67,6 +67,20 @@ class TestMain(TestCaseWithRedirectedLogs):
         )
         self.assertTrue(ret.allow_syntax_errors)
 
+    def test_parser_unnamed_nodes(self) -> None:
+        """Test the arguments choosing the unnamed nodes to reify, which
+        both subcommands share."""
+        parser = get_parser()
+        ret = parser.parse_args(["transform", "foo.lp"])
+        self.assertIsNone(ret.unnamed_nodes)
+        self.assertEqual(ret.unnamed_node, [])
+        ret = parser.parse_args(
+            ["reify", "foo.lp", "--unnamed-nodes", "none", "--unnamed-node", ";"]
+            + ["--unnamed-node", ","]
+        )
+        self.assertEqual(ret.unnamed_nodes, "none")
+        self.assertEqual(ret.unnamed_node, [";", ","])
+
     def test_parser_reify_language_defaults_to_none(self) -> None:
         """Test that -l/--language is optional: with every source
         giving its own '@LANG', no default is required."""

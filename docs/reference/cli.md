@@ -88,10 +88,21 @@ subcommand.
     reported as errors, both in the sources and in the result of
     transformations.
 
+`--unnamed-nodes {all,none}`
+:   Whether to reify unnamed nodes, such as punctuation and keywords
+    (see [unnamed nodes](facts.md#unnamed-nodes)). All are reified by
+    default; leaving them out is faster, if the meta-encodings do not
+    need them.
+
+`--unnamed-node KIND`
+:   Reify the unnamed nodes of this kind, their text such as `;`, but no
+    other unnamed nodes. May be repeated.
+
 ## `aspen reify`
 
 ```
-aspen reify [-l NAME] [-e {utf8,utf16}] [--allow-syntax-errors] SOURCE[@LANG] ...
+aspen reify [-l NAME] [-e {utf8,utf16}] [--allow-syntax-errors]
+            [--unnamed-nodes {all,none}] [--unnamed-node KIND] SOURCE[@LANG] ...
 ```
 
 Parses the sources and prints the facts representing them to standard
@@ -111,6 +122,7 @@ type(0,"source_file").
 
 ```
 aspen transform [-l NAME] [-e {utf8,utf16}] [--allow-syntax-errors]
+                [--unnamed-nodes {all,none}] [--unnamed-node KIND]
                 [-f PATH] [-s STRING] [-p NAME(ARGS)] [-c OPTIONS] [--facts]
                 SOURCE[@LANG][:DEST] ...
 ```

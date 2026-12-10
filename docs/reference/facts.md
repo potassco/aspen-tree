@@ -57,6 +57,31 @@ The node types and field names are those of the grammar, see e.g. the
   nodes may change as well, so they should not be relied upon across
   transformation steps.
 
+## Unnamed nodes
+
+Unnamed (anonymous) nodes, such as the punctuation and keywords of a
+program, have no `type/2` fact, and make up a large share of the nodes
+of a tree. Encodings that do not look at them can leave them out of the
+facts, which makes reification and transformations faster: with
+`--unnamed-nodes none` (`reify_unnamed=False` in Python), unnamed nodes
+have no facts at all, and with `--unnamed-node KIND` (repeated for
+several kinds, `reify_unnamed=[KIND, ...]` in Python), only the unnamed
+nodes of the given kinds, i.e. with the given texts, have facts. For
+`a :- b.`, `--unnamed-node ":-"` leaves out the node `5` of the example
+above, and links the remaining children of the rule by
+`next_sibling(2,3).  next_sibling(3,4).`
+
+Then
+
+- `next_sibling/2` links each node to its next sibling that has facts,
+  skipping the nodes left out, and `child_index/2` counts only the
+  nodes with facts (`named_child_index/2` is the same either way);
+- encodings matching the text of unnamed nodes, as in `leaf_text(N,
+  ";")`, need these nodes to be reified, as do encodings counting the
+  children of nodes, or reading the leaf texts of nodes of any type;
+- unnamed nodes that are missing (`missing/1`) or extra (`extra/1`) are
+  always reified.
+
 ## Syntax errors
 
 By default, aspen-tree reports syntax errors of the sources as errors, both
