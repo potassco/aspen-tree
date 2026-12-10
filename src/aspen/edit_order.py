@@ -6,13 +6,19 @@ target, as edits are applied one after the other to the sources, each
 at the position of its target in the source as edited so far.
 
 Besides the dependencies derived by the transformation encoding (see
-edit.lp), a replacement of nodes ending where an append or prepend
-inserts its text must be applied first: tree-sitter extends the nodes
-ending at a position over text inserted there when editing a tree, so
-that the replacement would overwrite the inserted text otherwise. Such
-nodes are the last descendants of a node appended to, and, if there is
-no whitespace in between, the previous sibling of a node prepended to
-(and its last descendants).
+edit.lp), the following ones are added if possible:
+
+- A replacement of nodes ending where an append or prepend inserts its
+  text is applied first (see position_dependencies): tree-sitter extends
+  the nodes ending at a position over text inserted there when editing
+  a tree, so that the replacement would overwrite the inserted text
+  otherwise. Such nodes are the last descendants of a node appended to,
+  and, if there is no whitespace in between, the previous sibling of a
+  node prepended to (and its last descendants).
+- Replacements of the same text, such as of a node and its only child,
+  are applied from the inner node to the outer one, so that the outer
+  one overwrites the inner one (see nesting_dependencies), as for
+  replacements of nodes starting at the same position (see order_edits).
 """
 
 import heapq
@@ -30,6 +36,33 @@ LocatedEdit = tuple[str, Source, list[ts.Node]]
 def _insert_position(kind: str, nodes: list[ts.Node]) -> int:
     """The position at which an append or prepend inserts its text."""
     return nodes[-1].end_byte if kind == "append" else nodes[0].start_byte
+
+
+def _depth(node: ts.Node) -> int:
+    """The number of ancestors of node."""
+    depth = 0
+    parent = node.parent
+    while parent is not None:
+        depth += 1
+        parent = parent.parent
+    return depth
+
+
+def nesting_dependencies(edits: Sequence[LocatedEdit]) -> list[tuple[int, int]]:
+    """The pairs (A, B) of replacements of the same text, such as of a
+    node and its only child, where A replaces nodes inside those B
+    replaces, so that B overwrites A (as for replacements of nodes
+    inside others starting at the same position, see order_edits)."""
+    same_text: defaultdict[tuple[int, int, int], list[int]] = defaultdict(list)
+    for idx, (kind, source, nodes) in enumerate(edits):
+        if kind == "replace":
+            same_text[(id(source), nodes[0].start_byte, nodes[-1].end_byte)].append(idx)
+    dependencies: list[tuple[int, int]] = []
+    for replaces in same_text.values():
+        if len(replaces) > 1:
+            replaces.sort(key=lambda idx: -_depth(edits[idx][2][0]))
+            dependencies.extend(zip(replaces, replaces[1:]))
+    return dependencies
 
 
 def position_dependencies(edits: Sequence[LocatedEdit]) -> list[tuple[int, int]]:

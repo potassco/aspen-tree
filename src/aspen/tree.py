@@ -17,7 +17,7 @@ from clingo.solving import Model
 from clingo.symbol import Function, Number, String, Symbol, SymbolType
 
 import aspen
-from aspen.edit_order import order_edits, position_dependencies
+from aspen.edit_order import nesting_dependencies, order_edits, position_dependencies
 from aspen.fact_index import SourceFacts, raw_symbol
 from aspen.messages import (
     EDIT_KINDS,
@@ -692,9 +692,12 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
             for edit, predecessors in deps.items()
             for predecessor in predecessors
         ]
-        indices = order_edits(located, dependencies + position_dependencies(located))
+        indices = order_edits(
+            located,
+            dependencies + nesting_dependencies(located) + position_dependencies(located),
+        )
         if indices is None:
-            # the replacements before inserts are left out if they are
+            # the dependencies by position are left out if they are
             # incompatible with the dependencies derived by edit.lp
             indices = order_edits(located, dependencies)
         if indices is None:
