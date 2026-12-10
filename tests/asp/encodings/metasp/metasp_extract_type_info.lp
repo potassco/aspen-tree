@@ -1,4 +1,4 @@
-#include "@aspen/generic/derived_predicates/child_index.lp".
+#include "@aspen/clingo/derived_predicates/named_child_index.lp".
 #script (python)
 
 from clingo.symbol import String, Number, Symbol
@@ -48,7 +48,7 @@ arg_kwarg((IdName, Arity), Idx, KwargNameText, KwargValText) :-
   type(Args, "metasp_argument_definitions"),
   child(Args, Arg),
   type(Arg, "metasp_argument_definition"),
-  child_index(Arg, Idx),
+  named_child_index(Arg, Idx),
   child(Arg, Kwarg),
   type(Kwarg, "metasp_keyword_arg"),
   child(Kwarg, KwargName),
@@ -68,10 +68,10 @@ macro(TypeName, MacroHead, MacroBody) :-
   type(MacroDef, "metasp_macro_definition"),
   child(MacroDef, MacroHead),
   type(MacroHead, ("metasp_function";"identifier")),
-  child_index(MacroHead, 0),
+  named_child_index(MacroHead, 0),
   child(MacroDef, MacroBody),
   type(MacroBody, ("metasp_function";"identifier")),
-  child_index(MacroBody, 2).
+  named_child_index(MacroBody, 1).
 
 % var
 
