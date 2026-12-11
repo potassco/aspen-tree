@@ -7,7 +7,7 @@ import shlex
 import sys
 from argparse import Namespace
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Union
 
 import tree_sitter as ts
 from clingo.symbol import Symbol, SymbolType, parse_term
@@ -150,6 +150,19 @@ def _parse_program(program_arg: str) -> tuple[str, tuple[Symbol, ...]]:
     return symbol.name, tuple(symbol.arguments)
 
 
+def _reify_unnamed(args: Namespace) -> Union[bool, list[str]]:
+    """The reify_unnamed option of AspenTree given by the
+    '--unnamed-nodes' and '--unnamed-node' arguments."""
+    if args.unnamed_node:
+        if args.unnamed_nodes == "all":
+            raise ValueError(
+                "--unnamed-node cannot be combined with '--unnamed-nodes all', "
+                "which reifies all unnamed nodes."
+            )
+        return list(args.unnamed_node)
+    return bool(args.unnamed_nodes != "none")
+
+
 def cmd_reify(args: Namespace) -> None:
     """Run the `aspen reify` subcommand: parse one or more
     `SOURCE[@LANG]` sources and print their combined reified ASP fact
@@ -159,6 +172,8 @@ def cmd_reify(args: Namespace) -> None:
         default_language=default_language,
         default_encoding=args.encoding,
         raise_syntax_errors=not args.allow_syntax_errors,
+        reify_unnamed=_reify_unnamed(args),
+        reify_fields=not args.no_fields,
     )
     specs = [_parse_source_spec(spec, allow_dest=False) for spec in args.source]
     _parse_sources(tree, specs)
@@ -188,6 +203,8 @@ def cmd_transform(args: Namespace) -> None:
         default_language=default_language,
         default_encoding=args.encoding,
         raise_syntax_errors=not args.allow_syntax_errors,
+        reify_unnamed=_reify_unnamed(args),
+        reify_fields=not args.no_fields,
     )
     _parse_sources(tree, specs)
     tree.transform(

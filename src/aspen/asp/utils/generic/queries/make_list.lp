@@ -1,13 +1,18 @@
-aspen(query(make_list(Id))) :- aspen(query(make_list(Id, Element, Rank))).
+% aspen_make_list(Id, L): L is the list (E1, (E2, ..., ())) of the
+% elements E given by aspen_make_list_for(Id, E, R), ordered by their
+% ranks R, which must be distinct for each Id.
 
-aspen(_list_idx(Id, Element, Index)) :-
-  aspen(query(make_list(Id, Element, Rank))),
-  Index = #count{ Rank': aspen(query(make_list(Id, _, Rank'))), Rank < Rank' }.
+% the index of an element, counting from the end of the list
+_aspen_make_list_index(Id, E, I) :-
+  aspen_make_list_for(Id, E, R),
+  I = #count{ R' : aspen_make_list_for(Id, _, R'), R < R' }.
 
-aspen(_list(Id, (), -1)) :- aspen(query(make_list(Id))).
+% the lists are built from their ends, prepending one element at a time
+_aspen_make_list(Id, (), -1) :- aspen_make_list_for(Id, _, _).
+_aspen_make_list(Id, (E, L), I+1) :-
+  _aspen_make_list(Id, L, I), _aspen_make_list_index(Id, E, I+1).
 
-aspen(_list(Id, (Element, Cons), Index+1)) :-
-  aspen(_list(Id, Cons, Index)), aspen(_list_idx(Id, Element, Index+1)).
+aspen_make_list(Id, L) :-
+  _aspen_make_list(Id, L, I), not _aspen_make_list_index(Id, _, I+1).
 
-aspen(return(make_list(Id), Cons)) :-
-  aspen(_list(Id, Cons, Index)), not aspen(_list_idx(Id, _, Index+1)).
+#defined aspen_make_list_for/3.

@@ -2,7 +2,7 @@
 
 #program metasp_preprocess.
 
-aspen(query(make_list(Head, node(Body), Body))) :- ext_body(Head, Body).
+aspen_make_list_for(Head, node(Body), Body) :- ext_body(Head, Body).
 
 
 ext_head_source(Head, Source) :-
@@ -13,7 +13,7 @@ ext_head_source(Head, Source) :-
 aspen(print(format("#external {}: {}.",
                    (node(Head), (join(", ", Cons), ()))),
             Source)) :-
-  aspen(return(make_list(Head), Cons)),
+  aspen_make_list(Head, Cons),
   ext_head_source(Head, Source).
 
 aspen(print(format("#external {}.", (node(Head), ())), Source)) :-

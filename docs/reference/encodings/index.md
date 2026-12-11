@@ -42,41 +42,62 @@ create copies of the statement. The encoding derives the variants via
 only useful together with `--allow-syntax-errors`, as aspen-tree reports
 syntax errors by itself otherwise.
 
-## Queries
+## Queries and derived predicates
 
-Queries are posed by deriving `aspen(query(Q))`, and answered by
-`aspen(return(Q, R))` in the same step, see
-[queries](../transformations.md#queries). All queries under
-`@aspen/generic/queries/` can be included together via
-`@aspen/generic/queries/include_all.lp`, except `make_list.lp`.
+The bundled encodings name their predicates with the prefix `aspen_`,
+and their helper predicates with `_aspen_`, so that they do not clash
+with the predicates of meta-encodings.
 
-| Encoding | Query | Answer |
+Most of them derive answers only for the nodes a meta-encoding asks
+about, so that large programs do not pay for answers nobody needs: a
+meta-encoding asks by deriving `aspen_Q_for(...)`, and the encoding
+answers with `aspen_Q(...)` in the same step. For example, to get the
+positions of the arguments of atoms among the named children of their
+argument lists:
+
+```
+#include "@aspen/clingo/derived_predicates/named_child_index.lp".
+
+aspen_named_child_index_for(A) :-
+  type(N, "symbolic_atom"), child(N, M), type(M, "terms"), child(M, A).
+
+argument(N, I, A) :-
+  type(N, "symbolic_atom"), child(N, M), type(M, "terms"), child(M, A),
+  aspen_named_child_index(A, I).
+```
+
+Invalid requests, such as `aspen_path_of_node_for(N)` for a term `N`
+that is not a node, raise errors.
+
+### Queries
+
+All queries under `@aspen/generic/queries/` can be included together
+via `@aspen/generic/queries/include_all.lp`, except `make_list.lp`.
+
+| Encoding | Request | Answer |
 |---|---|---|
-| `path_of_node.lp` | `path_of_node(N)` | `(S, P)`: the source `S` of node `N`, and the list `P` of child indices leading from its root to `N`, e.g. `(s(0), (0, (2, ())))`. |
-| `node_at_path.lp` | `node_at_path(S, P)` | The node at path `P` (as above) in source `S`. |
-| `descendant.lp` | `descendant(N)` | Each descendant of `N`, including `N` itself. The answers are `aspen(return(query(descendant(N)), M))`. |
-| `delete_subtree.lp` | `delete_subtree(N)` | Each fact of the subtree of `N`, including the `child/2` fact connecting it to its parent. |
-| `isomorphic.lp` | `isomorphic(S1, S2)` | `isomorphic(S1, S2)` if the trees of sources `S1` and `S2` are isomorphic, and otherwise terms describing the differences, such as `missing_path(Root, Path)`. |
-| `make_list.lp` | `make_list(Id, E, R)` | For each `Id`, the list of the elements `E` ordered by their ranks `R`, as `aspen(return(make_list(Id), L))`. |
+| `path_of_node.lp` | `aspen_path_of_node_for(N)` | `aspen_path_of_node(N, (S, P))`: node `N` is in source `S`, and `P` is the list of child indices leading from its root to `N`, e.g. `(s(0), (0, (2, ())))`. |
+| `node_at_path.lp` | `aspen_node_at_path_for(S, P)` | `aspen_node_at_path(S, P, N)`: `N` is the node at path `P` (as above) in source `S`. |
+| `descendant.lp` | `aspen_descendant_for(N)` | `aspen_descendant(N, M)` for each descendant `M` of `N`, including `N` itself. |
+| `delete_subtree.lp` | `aspen_delete_subtree_for(N)` | `aspen_delete_subtree(N, F)` for each fact `F` of the subtree of `N`, including the `child/2` and `next_sibling/2` facts connecting it to its parent and siblings. |
+| `isomorphic.lp` | `aspen_isomorphic_for(S1, S2)` | `aspen_isomorphic(S1, S2)` if the trees of sources `S1` and `S2` are isomorphic, and otherwise `aspen_isomorphic_difference(S1, S2, D)` for each difference `D`, such as `missing_path(Root, Path)`. |
+| `make_list.lp` | `aspen_make_list_for(Id, E, R)` | `aspen_make_list(Id, L)`: `L` is the list `(E1, (E2, ..., ()))` of the elements `E` given for `Id`, ordered by their (distinct) ranks `R`. |
 
-Invalid queries, such as `path_of_node(N)` for a term `N` that is not a
-node, raise errors.
+### Derived predicates
 
-## Derived predicates
-
-These encodings derive predicates that are useful for writing
-meta-encodings. The generic ones can be included together via
+The generic ones can be included together via
 `@aspen/generic/derived_predicates/include_all.lp` (or together with
 all generic queries via `@aspen/generic/all.lp`), and those of clingo
-via `@aspen/clingo/include_all.lp`.
+via `@aspen/clingo/include_all.lp`. All but `aspen_named/1` are derived
+for the nodes asked for only.
 
-| Encoding | Predicate | Meaning |
+| Encoding | Request | Answer |
 |---|---|---|
-| `@aspen/generic/derived_predicates/child_index.lp` | `child_index(N, I)` | `N` is the `I`-th child of its parent, counting from 0. |
-| `@aspen/generic/derived_predicates/named.lp` | `named(N)` | `N` is a named node, i.e. has a type. |
-| `@aspen/generic/derived_predicates/named_child_index.lp` | `named_child_index(N, I)` | `N` is the `I`-th named child of its parent, skipping children whose types are given via `skip_named_child_index/1`. |
-| `@aspen/generic/derived_predicates/next_named_sibling.lp` | `next_named_sibling(N, M)` | `M` is the next named sibling of `N`. |
-| `@aspen/clingo/derived_predicates/named_child_index.lp` | `named_child_index(N, I)` | As above, skipping comments. |
-| `@aspen/clingo/derived_predicates/symbol_signature.lp` | `symbol_signature(N, (Name, Arity))` | Atom or function `N` has the given name and arity. It assumes the program has no pools, which can be [compiled away](#compiling-away-pools) first. |
-| `@aspen/aspcore2/derived_predicates/named_child_index.lp` | `named_child_index(N, I)` | As above for ASP-Core-2, skipping comments. |
-| `@aspen/aspcore2/derived_predicates/symbol_signature.lp` | `symbol_signature(N, (Name, Arity))` | As above for ASP-Core-2. |
+| `@aspen/generic/derived_predicates/named.lp` | (none) | `aspen_named(N)` for each named node `N`, i.e. with a type. |
+| `@aspen/generic/derived_predicates/child_index.lp` | `aspen_child_index_for(N)` | `aspen_child_index(N, I)`: `N` is the `I`-th child of its parent, counting from 0. |
+| `@aspen/generic/derived_predicates/named_child_index.lp` | `aspen_named_child_index_for(N)` | `aspen_named_child_index(N, I)`: `N` is the `I`-th named child of its parent, skipping children whose types `T` are given via `aspen_skip_named_child_index(T)`. |
+| `@aspen/generic/derived_predicates/next_named_sibling.lp` | `aspen_next_named_sibling_for(N)` | `aspen_next_named_sibling(N, M)`: `M` is the next named sibling of `N`. |
+| `@aspen/clingo/derived_predicates/named_child_index.lp` | `aspen_named_child_index_for(N)` | As above, skipping comments. |
+| `@aspen/clingo/derived_predicates/symbol_signature.lp` | `aspen_symbol_signature_for(N)` | `aspen_symbol_signature(N, (Name, Arity))`: atom or function `N` has the given name and arity. It assumes the program has no pools, which can be [compiled away](#compiling-away-pools) first. |
+| `@aspen/aspcore2/derived_predicates/named_child_index.lp` | `aspen_named_child_index_for(N)` | As above for ASP-Core-2, skipping comments. |
+| `@aspen/aspcore2/derived_predicates/symbol_signature.lp` | `aspen_symbol_signature_for(N)` | As above for ASP-Core-2. |

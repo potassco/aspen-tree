@@ -1,3 +1,4 @@
+#include "@aspen/clingo/derived_predicates/named_child_index.lp".
 #script (python)
 
 from clingo.symbol import String, Number, Symbol
@@ -13,6 +14,14 @@ def num_to_string(num: Symbol) -> Symbol:
 % raise errors
 
 #program metasp_preprocess.
+
+% the children whose positions are needed: the operands of metasp
+% symbols, and the parts of argument and macro definitions
+aspen_named_child_index_for(C) :-
+  type(N, ("metasp_symbolic_atom";"metasp_function")), child(N, M), type(M, "terms"),
+  child(M, C).
+aspen_named_child_index_for(C) :-
+  type(P, ("metasp_argument_definitions";"metasp_macro_definition")), child(P, C).
 
 % type
 
@@ -47,7 +56,7 @@ arg_kwarg((IdName, Arity), Idx, KwargNameText, KwargValText) :-
   type(Args, "metasp_argument_definitions"),
   child(Args, Arg),
   type(Arg, "metasp_argument_definition"),
-  child_index(Arg, Idx),
+  aspen_named_child_index(Arg, Idx),
   child(Arg, Kwarg),
   type(Kwarg, "metasp_keyword_arg"),
   child(Kwarg, KwargName),
@@ -67,10 +76,10 @@ macro(TypeName, MacroHead, MacroBody) :-
   type(MacroDef, "metasp_macro_definition"),
   child(MacroDef, MacroHead),
   type(MacroHead, ("metasp_function";"identifier")),
-  child_index(MacroHead, 0),
+  aspen_named_child_index(MacroHead, 0),
   child(MacroDef, MacroBody),
   type(MacroBody, ("metasp_function";"identifier")),
-  child_index(MacroBody, 2).
+  aspen_named_child_index(MacroBody, 1).
 
 % var
 

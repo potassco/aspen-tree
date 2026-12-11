@@ -1,4 +1,2 @@
-% explicitly mark named nodes
-named(N) :- node(N), type(N,_).
-
-#defined named/1.
+% aspen_named(N): N is a named node, i.e. has a type.
+aspen_named(N) :- node(N), type(N, _).

@@ -4,7 +4,7 @@ Utilities related to tree-sitter.
 
 import os
 import re
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import tree_sitter as ts
 
@@ -59,21 +59,6 @@ def print_changed_ranges(old_tree: ts.Tree, new_tree: ts.Tree) -> None:  # nocov
         print(f"  Start byte {changed_range.start_byte}")
         print(f"  End point {changed_range.end_point}")
         print(f"  End byte {changed_range.end_byte}")
-
-
-def get_path_of_node(node: ts.Node) -> list[int]:
-    """Given an input node, calculate it's path in the tree,
-    represented as a list of indices to traverse to reach the node
-    from the root, in reverse order.
-
-    """
-    path: list[int] = []
-    parent = node.parent
-    while parent is not None:
-        path.append(parent.children.index(node))
-        node = parent
-        parent = node.parent
-    return path
 
 
 def get_node_at_path(tree: ts.Tree, path: list[int], reverse: bool = False) -> ts.Node:
@@ -184,7 +169,22 @@ def edit_tree(
     return new_source
 
 
-Change = tuple[list[ts.Node], list[ts.Node]]
+class Change(NamedTuple):
+    """A change of a list of consecutive siblings in the old tree into
+    a list of consecutive siblings in the new tree.
+
+    The old siblings are located by the path of their parent in the
+    old tree (the indices of the children to traverse to reach it from
+    the root) and the index of the first of them among the children of
+    that parent; the new siblings by their parent in the new tree and
+    the index of the first of them among its children."""
+
+    old_parent_path: tuple[int, ...]
+    old_start: int
+    old_siblings: list[ts.Node]
+    new_parent: ts.Node
+    new_start: int
+    new_siblings: list[ts.Node]
 
 
 def _find_reused_children(
@@ -256,6 +256,7 @@ def _same_reification(old: ts.Node, new: ts.Node) -> bool:
 
 def _refine_change(
     *,
+    old_path: tuple[int, ...],
     old_parent: ts.Node,
     old_start: int,
     old_siblings: list[ts.Node],
@@ -264,7 +265,8 @@ def _refine_change(
     new_siblings: list[ts.Node],
 ) -> list[Change]:
     """Refine the change of old_siblings into new_siblings, which start
-    at the given child indices of their parents.
+    at the given child indices of their parents; old_path is the path
+    of old_parent.
 
     Tree-sitter does not reuse every unaffected node across a re-parse,
     so a change may contain siblings whose subtrees are unchanged.
@@ -300,7 +302,9 @@ def _refine_change(
     if len(old_siblings) != len(new_siblings) or any(
         o.type != n.type for o, n in zip(old_siblings, new_siblings)
     ):
-        return [(old_siblings, new_siblings)]
+        return [
+            Change(old_path, old_start, old_siblings, new_parent, new_start, new_siblings)
+        ]
     changes: list[Change] = []
     run: list[int] = []
     for idx in range(len(old_siblings) + 1):
@@ -312,22 +316,36 @@ def _refine_change(
             for i in run
         ):
             for i in run:
-                changes.extend(_diff_children(old_siblings[i], new_siblings[i]))
+                changes.extend(
+                    _diff_children(
+                        old_siblings[i], new_siblings[i], (*old_path, old_start + i)
+                    )
+                )
         else:
             changes.append(
-                ([old_siblings[i] for i in run], [new_siblings[i] for i in run])
+                Change(
+                    old_path,
+                    old_start + run[0],
+                    [old_siblings[i] for i in run],
+                    new_parent,
+                    new_start + run[0],
+                    [new_siblings[i] for i in run],
+                )
             )
         run = []
     return changes
 
 
 def _diff_children(
-    old_node: ts.Node, new_node: ts.Node, top_level: bool = False
+    old_node: ts.Node,
+    new_node: ts.Node,
+    old_path: tuple[int, ...] = (),
+    top_level: bool = False,
 ) -> list[Change]:
     """Diff the children of two corresponding nodes (nodes occupying the
     same structural position in the old and new tree, e.g. both roots),
     returning the changes needed to turn old_node's children into
-    new_node's children.
+    new_node's children. old_path is the path of old_node.
 
     A change with an empty list of old siblings describes a pure
     insertion with no old node to anchor it to; callers of
@@ -366,6 +384,7 @@ def _diff_children(
         if old_gap or new_gap:
             changes.extend(
                 _refine_change(
+                    old_path=old_path,
                     old_parent=old_node,
                     old_start=old_start,
                     old_siblings=old_gap,
@@ -385,8 +404,9 @@ def _diff_children(
         # could possibly serve, extending the change it was already
         # folded into, or folding it in now if it wasn't needed there.
         if last_fold_was_used:  # nocoverage
-            last_old, last_new = changes[-1]
-            changes[-1] = (last_old, last_new + new_gap)
+            changes[-1] = changes[-1]._replace(
+                new_siblings=changes[-1].new_siblings + new_gap
+            )
             old_gap, new_gap = [], []
         elif reused:  # nocoverage
             last_reused_old, last_reused_new = reused[-1]
@@ -398,6 +418,7 @@ def _diff_children(
     if old_gap or new_gap:
         changes.extend(
             _refine_change(
+                old_path=old_path,
                 old_parent=old_node,
                 old_start=old_start,
                 old_siblings=old_gap,
@@ -415,12 +436,13 @@ def get_tree_changes(old_tree: ts.Tree, new_tree: ts.Tree) -> list[Change]:
     old_tree (and data structures derived from old_tree) to get a tree
     isomorphic to new_tree.
 
-    The necessary changes are returned a list of pairs. Each pair in
-    turn contains two lists of sibling nodes, the first one from the
-    old tree and the second one from the new tree. By replacing the
-    old siblings with the new siblings in the old tree for each such
-    pair in the returned list, the old tree becomes isomorphic to the
-    new tree.
+    The necessary changes are returned as a list of Change-s, in the
+    order of their positions in the old tree. Each contains two lists
+    of sibling nodes, the first one from the old tree and the second
+    one from the new tree, located by the path of their parent in the
+    old tree. By replacing the old siblings with the new siblings in
+    the old tree for each change in the returned list, the old tree
+    becomes isomorphic to the new tree.
 
     """
     # note: when re-parsing, the root node id is always new, so I think the branch
@@ -556,15 +578,24 @@ def _expected_hint(language: ts.Language, node: ts.Node) -> list[str]:
 
 def format_node_span(node: ts.Node, source_bytes: bytes, encoding: str) -> str:
     """Render the source line(s) spanned by node, with the span
-    underlined by carets, see format_point_span."""
-    return format_point_span(node.start_point, node.end_point, source_bytes, encoding)
+    underlined by carets, see format_span."""
+    return format_span(node, node, source_bytes, encoding)
 
 
-def format_point_span(
-    start: ts.Point, end: ts.Point, source_bytes: bytes, encoding: str
-) -> str:
-    """Render the source line(s) between the start and end points,
-    with the span underlined by carets.
+def _line_at(source_bytes: bytes, byte: int, encoding: str) -> str:
+    """The line of the source containing the given byte offset,
+    without its line ending (the \r of \r\n line endings is not part
+    of the line shown)."""
+    start = source_bytes.rfind(b"\n", 0, byte) + 1
+    end = source_bytes.find(b"\n", byte)
+    if end == -1:
+        end = len(source_bytes)
+    return source_bytes[start:end].rstrip(b"\r").decode(encoding, errors="replace")
+
+
+def format_span(first: ts.Node, last: ts.Node, source_bytes: bytes, encoding: str) -> str:
+    """Render the source line(s) from the start of node first to the
+    end of node last, with the span underlined by carets.
 
     A span within a single line gets that line, followed by one
     caret-underlined line. A span crossing multiple lines shows its
@@ -572,16 +603,18 @@ def format_point_span(
     line) and its last line (underlined from the start of that line
     to the end column), with a single '...' line in between when the
     span covers more than two lines.
+
+    Only the lines shown are extracted from the source, so that the
+    cost does not depend on the size of the source.
     """
-    # the \r of \r\n line endings is not part of the lines shown
-    lines = [line.rstrip(b"\r") for line in source_bytes.split(b"\n")]
-    first_line = lines[start.row].decode(encoding, errors="replace")
+    start, end = first.start_point, last.end_point
+    first_line = _line_at(source_bytes, first.start_byte, encoding)
     if start.row == end.row:
         width = max(1, end.column - start.column)
         caret = " " * start.column + "^" * width
         return f"{first_line}\n{caret}"
     first_caret = " " * start.column + "^" * max(1, len(first_line) - start.column)
-    last_line = lines[end.row].decode(encoding, errors="replace")
+    last_line = _line_at(source_bytes, last.end_byte, encoding)
     last_caret = "^" * max(1, end.column)
     parts = [first_line, first_caret]
     if end.row > start.row + 1:
@@ -639,7 +672,7 @@ def syntax_error_nodes(tree: ts.Tree) -> list[ts.Node]:
 def describe_change(change: Change) -> str:  # nocoverage
     """Describe a change detected in a parse tree after re-parsing via
     tree-sitter, for debug messages."""
-    old_siblings, new_siblings = change
+    old_siblings, new_siblings = change.old_siblings, change.new_siblings
     old_range = (
         (old_siblings[0].start_point, old_siblings[-1].end_point)
         if old_siblings

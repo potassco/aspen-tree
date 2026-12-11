@@ -1,6 +1,6 @@
 #include "@aspen/aspcore2/derived_predicates/named_child_index.lp".
 
-#show named_child_index/2.
+#show aspen_named_child_index/2.
 
 list(N, I, P) :-
   type(N,"function"),
@@ -10,7 +10,10 @@ list(N, I, P) :-
   child(N, O),
   type(O,"terms"),
   child(O, P),
-  named_child_index(P, I).
+  aspen_named_child_index(P, I).
+
+aspen_named_child_index_for(P) :-
+  type(N,"function"), child(N, O), type(O,"terms"), child(O, P).
 
 cons_list(L, I+1, "nil") :- list(L, I, E), not list(L, I+1, _).
 

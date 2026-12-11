@@ -27,7 +27,7 @@
 % Lists are built by recursion over the ranks of their elements, by
 % prepending single elements. To keep the encoding stratified (which
 % would make grounding blow up), lists are not built via the make_list
-% query of aspen (queries would depend on returns), and the three
+% query of aspen (its inputs would depend on its lists), and the three
 % levels that count the alternatives of the previous one (holders,
 % copies of conditional literals, and scopes) use separate predicates.
 

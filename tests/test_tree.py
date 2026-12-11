@@ -26,21 +26,6 @@ from .common import clingo_lang, encoding_dir, input_dir, output_dir, spy_re_rei
 class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
     """Test suite for AspenTree class."""
 
-    def test_path2py(self) -> None:
-        """Test conversion of symbolic path to python list"""
-        tree = AspenTree(default_language=clingo_lang)
-        good_path = parse_term("(1, (2, ()))")
-        self.assertListEqual(
-            tree._path_symb2py(good_path), [1, 2]  # pylint: disable=protected-access
-        )
-        inverted_path = parse_term("(((), 2), 1)")
-        re_str = r"Malformed path symbol"
-        with self.assertRaisesRegex(ValueError, re_str):
-            tree._path_symb2py(inverted_path)  # pylint: disable=protected-access
-        bad_element_path = parse_term("(a, (b, ()))")
-        with self.assertRaisesRegex(ValueError, re_str):
-            tree._path_symb2py(bad_element_path)  # pylint: disable=protected-access
-
     def test_conslist2pylist(self) -> None:
         """Test conversion of symbolic cons list to python list"""
         good_path = parse_term("(1, (2, ()))")
@@ -59,41 +44,30 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             const_py_list,
         )
 
-    def test_node2path_symb(self) -> None:
-        """Test calculation of path symbol of a tree sitter node."""
+    def test_locate_node(self) -> None:
+        """Test that nodes are located in the trees of their sources via
+        the fact index, and that other symbols are not."""
         tree = AspenTree(default_language=clingo_lang)
-        source = tree.parse("a(1).")
-        node = get_node_at_path(tree.sources[source].tree, [0, 0, 0, 2], reverse=True)
-        expected_path_symb = parse_term("(0, (0, (0, (2, ()))))")
-        path_symb = tree._node2path_symb(node)  # pylint: disable=protected-access
-        self.assertEqual(path_symb, expected_path_symb)
-
-    def test_source_path_symb2ts(self) -> None:
-        """Test conversion of node id to tree sitter tree node."""
-        tree = AspenTree(default_language=clingo_lang)
+        tree.parse("a.")
         source_id = parse_term("test(42)")
-        tree.parse("a.", identifier=source_id)
-        source_path_syb = parse_term("(test(42), (0, ( 0, ())))")
-        source, node = tree._source_path_symb2ts(  # pylint: disable=protected-access
-            source_path_syb
-        )
-        expected_source = tree.sources[source_id]
-        self.assertEqual(source, expected_source)
+        tree.parse("b :- c.", identifier=source_id)
+        # pylint: disable=protected-access
+        leaf_ids = {
+            f.arguments[1].string: f.arguments[0]
+            for f in tree.source_facts(source_id)
+            if f.match("leaf_text", 2)
+        }
+        located = tree._locate_node(Function("node", [leaf_ids["c"]]))
+        assert located is not None
+        source, node = located
+        self.assertIs(source, tree.sources[source_id])
         expected_node = get_node_at_path(
-            tree.sources[source_id].tree, [0, 0], reverse=True
+            tree.sources[source_id].tree, [0, 2, 0, 0, 0], reverse=True
         )
+        self.assertEqual(node.text, b"c")
         self.assertEqual(node, expected_node)
-        unknown_source_node_id = parse_term("(foo(41),())")
-        with self.assertRaisesRegex(ValueError, r"Unknown source symbol."):
-            tree._source_path_symb2ts(  # pylint: disable=protected-access
-                unknown_source_node_id
-            )
-        non_existent_path_node_id = parse_term("(test(42),(2, (0, ())))")
-        regex_str = r"No node found in tree at path"
-        with self.assertRaisesRegex(ValueError, regex_str):
-            tree._source_path_symb2ts(  # pylint: disable=protected-access
-                non_existent_path_node_id
-            )
+        self.assertIsNone(tree._locate_node(Function("node", [Number(999)])))
+        self.assertIsNone(tree._locate_node(Function("foo", [Number(0)])))
 
     def test_parse_strings(self) -> None:
         """Test parsing of input strings."""
@@ -268,6 +242,61 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             expected_sources=["a(1). a(1)."],
         )
 
+    def test_transform_append_and_prepend_at_same_position(self) -> None:
+        """Test that text appended to a node comes before text
+        prepended to its next sibling starting where it ends."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(append(node(N)," c.")) :- type(N,"rule"), next_sibling(N,_). '
+                'aspen(prepend(node(N),"d. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["a. c.d. b."],
+        )
+
+    def test_transform_append_and_replace_last_descendant(self) -> None:
+        """Test that text appended to a node is kept when one of its
+        last descendants, which end where the text is appended, is
+        replaced."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a :- b."],
+            meta_string=(
+                'aspen(replace(node(N),"c")) :- leaf_text(N,"b"). '
+                'aspen(append(node(N),", d")) :- type(N,"body_literal").'
+            ),
+            expected_sources=["a :- c, d."],
+        )
+
+    def test_transform_prepend_and_replace_previous_sibling(self) -> None:
+        """Test that text prepended to a node is kept when its previous
+        sibling, which ends where the text is prepended, is replaced."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(replace(node(N),"x.")) :- type(N,"rule"), next_sibling(N,_). '
+                'aspen(prepend(node(N),"y. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["x.y. b."],
+        )
+
+    def test_transform_replace_before_prepend_conflicting_with_template(self) -> None:
+        """Test that applying a replacement of a node before a prepend
+        to its next sibling is left out if the replacement inserts the
+        next sibling, which requires the prepend to be applied first."""
+        self.assert_transform_isomorphic(
+            language=clingo_lang,
+            sources=["a.b."],
+            meta_string=(
+                'aspen(replace(node(N),format("{} ",(node(M),())))) :- '
+                'type(N,"rule"), next_sibling(N,M). '
+                'aspen(prepend(node(N),"c. ")) :- type(N,"rule"), next_sibling(_,N).'
+            ),
+            expected_sources=["b. b."],
+        )
+
     def test_transform_spanning_ancestor(self) -> None:
         """Test that transformation succeeds when editing a node which
         has ancestors that span the same byte range."""
@@ -303,9 +332,7 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
         node identifier is reported along with the symbol."""
         self.assert_transform_raises(
             message_regex=(
-                r"^node\(999\): bad\n"
-                r"Expected a node identifier as input for path_of_node query, "
-                r"found 999\.$"
+                r"^node\(999\): bad\n" r"Expected a node identifier, found 999\.$"
             ),
             language=clingo_lang,
             sources=["a."],
@@ -336,6 +363,23 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             ),
             expected_sources=["b. a."],
         )
+
+    def test_transform_template_rendered_before_and_after_edit(self) -> None:
+        """Test that a template rendered before an edit of its node is
+        rendered again after the edit, with the edited text."""
+        tree = AspenTree(default_language=clingo_lang)
+        source_id = tree.parse("a. b.")
+        with redirect_stdout(StringIO()) as buf:
+            tree.transform(
+                meta_string=(
+                    'n(A,B) :- leaf_text(A,"a"), leaf_text(B,"b"). '
+                    "aspen(print(mutate(node(B),()))) :- n(A,B). "
+                    'aspen(replace(node(B),"c")) :- n(A,B). '
+                    "aspen(append(node(A),mutate(node(B),()))) :- n(A,B)."
+                )
+            )
+        self.assertEqual(buf.getvalue(), "b\n")
+        self.assertEqual(tree.sources[source_id].current_bytes(), b"ac. c.")
 
     def test_transform_insert_original_of_node_with_append(self) -> None:
         """Test that the original text of a node inserted by a template
@@ -490,7 +534,7 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             sources=["a :- b."],
             meta_string=(
                 '#include "@aspen/generic/queries/node_at_path.lp".'
-                "aspen(query(node_at_path(s(0),(0,(5,())))))."
+                "aspen_node_at_path_for(s(0),(0,(5,())))."
             ),
         )
 
@@ -503,29 +547,25 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             sources=["a."],
             meta_string=(
                 '#include "@aspen/generic/queries/node_at_path.lp".'
-                "aspen(query(node_at_path(s(7),(0,()))))."
+                "aspen_node_at_path_for(s(7),(0,()))."
             ),
         )
 
     def test_queries_not_a_node(self) -> None:
         """Test that queries expecting a node identifier raise an
         error showing the given symbol otherwise."""
-        for query, message in (
-            ("descendant", r"^Expected node identifier, found f\(x\)\.$"),
-            (
-                "delete_subtree",
-                r"^Expected input N to query delete_subtree\(N\) to be node id, "
-                r"found: f\(x\)$",
-            ),
-        ):
+        for query in ("descendant", "delete_subtree", "path_of_node"):
             with self.subTest(query=query):
                 self.assert_transform_raises(
-                    message_regex=message,
+                    message_regex=(
+                        rf"^Expected node identifier for aspen_{query}_for/1, "
+                        r"found f\(x\)\.$"
+                    ),
                     language=clingo_lang,
                     sources=["a."],
                     meta_string=(
                         f'#include "@aspen/generic/queries/{query}.lp".'
-                        f"aspen(query({query}(f(x))))."
+                        f"aspen_{query}_for(f(x))."
                     ),
                 )
 
@@ -856,8 +896,9 @@ p(1
         meta_str = (
             '#include "@aspen/clingo/derived_predicates/named_child_index.lp".\n'
             '#include "@aspen/clingo/derived_predicates/symbol_signature.lp".\n'
+            "aspen_symbol_signature_for(N) :- node(N).\n"
             'aspen(print(format("{0}", (Name, ())))) :- '
-            "symbol_signature(N, (Name, Arity))."
+            "aspen_symbol_signature(N, (Name, Arity))."
         )
         with redirect_stdout(StringIO()) as buf:
             tree.transform(meta_string=meta_str)
@@ -878,8 +919,9 @@ p(1
             main_path = tmp_path / "main.lp"
             main_path.write_text(
                 '#include "./helpers.lp".\n'
+                "aspen_symbol_signature_for(N) :- node(N).\n"
                 'aspen(print(format("{0}", (Name, ())))) :- '
-                "symbol_signature(N, (Name, Arity))."
+                "aspen_symbol_signature(N, (Name, Arity))."
             )
             tree = AspenTree(default_language=clingo_lang)
             tree.parse("a(1,2).")
@@ -902,7 +944,8 @@ p(1
                     f'#include "{include}".\n'
                     '#include "@aspen/clingo/derived_predicates/show_all.lp".\n'
                     'aspen(print(format("{}/{}", (Name, (@symbol_to_string(A), ())))))'
-                    " :- symbol_signature(N, (Name, A))."
+                    " :- aspen_symbol_signature(N, (Name, A)).\n"
+                    "aspen_symbol_signature_for(N) :- node(N)."
                 )
                 with redirect_stdout(StringIO()) as buf:
                     tree.transform(meta_string=meta_str)
@@ -956,6 +999,19 @@ p(1
             tree.parse("a.")
         self.assertTrue(any("tree-sitter parser" in m for m in logs.output))
         self.assertTrue(any("tree-sitter lexer" in m for m in logs.output))
+
+    def test_edit_logging(self) -> None:
+        """Test that the order of the edits and the text of the sources
+        before and after each edit are logged at the debug and info
+        levels (which the tests do not enable by default)."""
+        tree = AspenTree(default_language=clingo_lang)
+        tree.parse("a :- b.")
+        with self.assertLogs("aspen.tree", level=logging.DEBUG) as logs:
+            tree.transform(meta_string='aspen(replace(node(N),"c")) :- leaf_text(N,"b").')
+        messages = "\n".join(logs.output)
+        self.assertIn("Topological ordering found for edit symbols", messages)
+        self.assertIn("before applying edit: 'a :- b.'", messages)
+        self.assertIn("after applying edit: 'a :- c.'", messages)
 
     def test_write_default_destination_prints_to_stdout(self) -> None:
         """Test that a source parsed with no destination (the

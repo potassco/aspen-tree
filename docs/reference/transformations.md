@@ -203,14 +203,15 @@ a :- c.
 
 ## Queries
 
-Some bundled encodings provide *queries*: a meta-encoding derives
-`aspen(query(Q))`, and the encoding answers with
-`aspen(return(Q, R))` in the same step. For example, with
+Some bundled encodings provide *queries*: a meta-encoding asks for
+an answer about some nodes by deriving `aspen_Q_for(...)`, and the
+encoding answers with `aspen_Q(...)` in the same step, for the given
+nodes only. For example, with
 `#include "@aspen/generic/queries/path_of_node.lp".`,
-`aspen(query(path_of_node(N)))` for a node `N` derives
-`aspen(return(path_of_node(N), (S, P)))`, where `S` is the source of
-`N`, and `P` is the list of child indices leading from its root to
-`N`. The available queries are listed among the
+`aspen_path_of_node_for(N)` for a node `N` derives
+`aspen_path_of_node(N, (S, P))`, where `S` is the source of `N`, and
+`P` is the list of child indices leading from its root to `N`. The
+available queries are listed among the
 [bundled encodings](encodings/index.md#queries).
 
 ## Including bundled encodings
