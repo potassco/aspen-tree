@@ -534,7 +534,7 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             sources=["a :- b."],
             meta_string=(
                 '#include "@aspen/generic/queries/node_at_path.lp".'
-                "aspen(query(node_at_path(s(0),(0,(5,())))))."
+                "aspen_node_at_path_for(s(0),(0,(5,())))."
             ),
         )
 
@@ -547,29 +547,25 @@ class TestAspenTree(AspenTestCase):  # pylint: disable=too-many-public-methods
             sources=["a."],
             meta_string=(
                 '#include "@aspen/generic/queries/node_at_path.lp".'
-                "aspen(query(node_at_path(s(7),(0,()))))."
+                "aspen_node_at_path_for(s(7),(0,()))."
             ),
         )
 
     def test_queries_not_a_node(self) -> None:
         """Test that queries expecting a node identifier raise an
         error showing the given symbol otherwise."""
-        for query, message in (
-            ("descendant", r"^Expected node identifier, found f\(x\)\.$"),
-            (
-                "delete_subtree",
-                r"^Expected input N to query delete_subtree\(N\) to be node id, "
-                r"found: f\(x\)$",
-            ),
-        ):
+        for query in ("descendant", "delete_subtree", "path_of_node"):
             with self.subTest(query=query):
                 self.assert_transform_raises(
-                    message_regex=message,
+                    message_regex=(
+                        rf"^Expected node identifier for aspen_{query}_for/1, "
+                        r"found f\(x\)\.$"
+                    ),
                     language=clingo_lang,
                     sources=["a."],
                     meta_string=(
                         f'#include "@aspen/generic/queries/{query}.lp".'
-                        f"aspen(query({query}(f(x))))."
+                        f"aspen_{query}_for(f(x))."
                     ),
                 )
 
@@ -900,8 +896,9 @@ p(1
         meta_str = (
             '#include "@aspen/clingo/derived_predicates/named_child_index.lp".\n'
             '#include "@aspen/clingo/derived_predicates/symbol_signature.lp".\n'
+            "aspen_symbol_signature_for(N) :- node(N).\n"
             'aspen(print(format("{0}", (Name, ())))) :- '
-            "symbol_signature(N, (Name, Arity))."
+            "aspen_symbol_signature(N, (Name, Arity))."
         )
         with redirect_stdout(StringIO()) as buf:
             tree.transform(meta_string=meta_str)
@@ -922,8 +919,9 @@ p(1
             main_path = tmp_path / "main.lp"
             main_path.write_text(
                 '#include "./helpers.lp".\n'
+                "aspen_symbol_signature_for(N) :- node(N).\n"
                 'aspen(print(format("{0}", (Name, ())))) :- '
-                "symbol_signature(N, (Name, Arity))."
+                "aspen_symbol_signature(N, (Name, Arity))."
             )
             tree = AspenTree(default_language=clingo_lang)
             tree.parse("a(1,2).")
@@ -946,7 +944,8 @@ p(1
                     f'#include "{include}".\n'
                     '#include "@aspen/clingo/derived_predicates/show_all.lp".\n'
                     'aspen(print(format("{}/{}", (Name, (@symbol_to_string(A), ())))))'
-                    " :- symbol_signature(N, (Name, A))."
+                    " :- aspen_symbol_signature(N, (Name, A)).\n"
+                    "aspen_symbol_signature_for(N) :- node(N)."
                 )
                 with redirect_stdout(StringIO()) as buf:
                     tree.transform(meta_string=meta_str)

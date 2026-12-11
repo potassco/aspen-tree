@@ -93,11 +93,7 @@ class AspenTestCase(TestCaseWithRedirectedLogs):
             default_language=language, id_generator=id_counter(start=-1, step=-1)
         )
         expected_source_symbols = [tree2.parse(e) for e in expected_sources]
-        query_symbols = [
-            Function("isomorphic", [s, e])
-            for s, e in zip(source_symbs, expected_source_symbols)
-        ]
-        query_atoms = [Function("aspen", [Function("query", [q])]) for q in query_symbols]
+        source_pairs = list(zip(source_symbs, expected_source_symbols))
         iso_query_path = generic_util_path / "queries" / "isomorphic.lp"
         control = Control()
         control.load(str(iso_query_path))
@@ -107,26 +103,27 @@ class AspenTestCase(TestCaseWithRedirectedLogs):
             for f in facts:
                 f_atom = backend.add_atom(f)
                 backend.add_rule([f_atom])
-            for q in query_atoms:
-                backend.add_rule([backend.add_atom(q)])
+            for pair in source_pairs:
+                query = Function("aspen_isomorphic_for", list(pair))
+                backend.add_rule([backend.add_atom(query)])
         control.ground()
-        query_return_facts: set[Symbol] = set()
+        answers: set[str] = set()
 
         def on_iso_model(model: Model) -> Literal[False]:
-            for symb in model.symbols(shown=True):
+            for symb in model.symbols(atoms=True):
                 if (
-                    symb.match("aspen", 1)
-                    and symb.arguments[0].match("return", 2)
-                    and symb.arguments[0].arguments[0] in query_symbols
-                ):
-                    query_return_facts.add(symb.arguments[0].arguments[1])
+                    symb.match("aspen_isomorphic", 2)
+                    or symb.match("aspen_isomorphic_difference", 3)
+                ) and tuple(symb.arguments[:2]) in source_pairs:
+                    answers.add(str(symb))
             return False
 
         control.solve(on_model=on_iso_model)
         aspen_tree_logger.setLevel(lvl)
-        query_return_facts_str = {str(s) for s in query_return_facts}
-        expected_return_facts_str: set[str] = set(str(q) for q in query_symbols)
-        self.assertSetEqual(query_return_facts_str, expected_return_facts_str)
+        expected_answers = {
+            str(Function("aspen_isomorphic", list(pair))) for pair in source_pairs
+        }
+        self.assertSetEqual(answers, expected_answers)
 
     def assert_transform_logs(
         self,

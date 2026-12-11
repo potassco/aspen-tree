@@ -50,7 +50,7 @@ The node types and field names are those of the grammar, see e.g. the
   interface.
 - Nodes are identified by integers, which are unique across all
   sources. They do not follow the order of the nodes in the text: to
-  order siblings, use `next_sibling/2`, or the `child_index/2`
+  order siblings, use `next_sibling/2`, or the `aspen_child_index/2`
   predicate of the [bundled encodings](encodings/index.md).
 - When a transformation edits a source, the changed parts of its tree
   are reified anew with fresh identifiers. Identifiers of unchanged
@@ -74,8 +74,8 @@ above, and links the remaining children of the rule by
 Then
 
 - `next_sibling/2` links each node to its next sibling that has facts,
-  skipping the nodes left out, and `child_index/2` counts only the
-  nodes with facts (`named_child_index/2` is the same either way);
+  skipping the nodes left out, and `aspen_child_index/2` counts only the
+  nodes with facts (`aspen_named_child_index/2` is the same either way);
 - encodings matching the text of unnamed nodes, as in `leaf_text(N,
   ";")`, need these nodes to be reified, as do encodings counting the
   children of nodes, or reading the leaf texts of nodes of any type;
@@ -85,7 +85,7 @@ Then
 ## Fields
 
 Fields (`field/2`) are reified by default. Encodings that do not use
-them, nor bundled encodings using them (such as `symbol_signature/2`),
+them, nor bundled encodings using them (such as `aspen_symbol_signature/2`),
 can leave them out with `--no-fields` (`reify_fields=False` in Python),
 which makes reification and transformations faster.
 

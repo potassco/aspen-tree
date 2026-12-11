@@ -22,7 +22,7 @@ root_symbol(N) :- macro_root_symbol(N).
 
 symbol_signature(N,(Name,Arity)) :-
   metasp_symbol(N), child(N,M), type(M,"terms"), field(M,"arguments"),
-  MaxIdx = #max{ Idx : child(M,L), metasp_child_index(L,Idx) }, Arity=MaxIdx+1,
+  MaxIdx = #max{ Idx : child(M,L), aspen_named_child_index(L,Idx) }, Arity=MaxIdx+1,
   child(N,J), type(J,"identifier"), field(J,"name"), leaf_text(J,Name).
 
 symbol_signature(N,(Name,0)) :-
@@ -54,7 +54,7 @@ metasp_atom_allowed_occurrence(N,"directive") :-
 
 metasp_operand(N,Idx,O) :-
   metasp_symbol(N), child(N,M), type(M,"terms"),
-  child(M,O), metasp_child_index(O,Idx).
+  child(M,O), aspen_named_child_index(O,Idx).
 
 % deterine occurrences of symbols in program.
 % note: we do not count negated literals as head occurences
@@ -197,11 +197,11 @@ extended_expression_sig(TypeName, Sig, Sig) :-
   valid_macro(TypeName, Head, Body),
   symbol_signature(Head, Sig).
 
-aspen(query(descendant(Body))) :- valid_macro(TypeName, Head, Body).
+aspen_descendant_for(Body) :- valid_macro(TypeName, Head, Body).
 
 in_macro_body(Body, Node) :-
   valid_macro(TypeName, Head, Body),
-  aspen(return(query(descendant(Body)), Node)).
+  aspen_descendant(Body, Node).
 
 extended_arg_kwarg(Sig, Idx, "type", VarType) :-
   valid_macro(TypeName, Head, Body),
@@ -249,10 +249,10 @@ metasp_statement(Statement) :-
   metasp_symbol_ancestor(Statement),
   statement(_, Statement).
 
-aspen(query(descendant(Statement))) :- metasp_statement(Statement).
+aspen_descendant_for(Statement) :- metasp_statement(Statement).
 
 metasp_statement_desc(Statement, Node) :-
-  aspen(return(query(descendant(Statement)), Node)),
+  aspen_descendant(Statement, Node),
   metasp_statement(Statement).
 
 % The head of an external generated for a head root symbol of the

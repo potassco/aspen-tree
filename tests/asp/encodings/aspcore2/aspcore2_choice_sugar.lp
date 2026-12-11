@@ -24,8 +24,11 @@ default(body(R);upper(R);cond(E)) :- choice(R,E).                          %%%%#
 
 templ(hat(E),format("not_choose({0})",(node(A),()))) :- e_head(E,A).       %%%%#(\label{lst:choice:hat}#)
 
+aspen_symbol_signature_for(A) :- type(A,"classical_atom").
+aspen_named_child_index_for(E) :- choice(R,E).
+
 aspen(exception(node(A),"Predicate not_choose/1 is system reserved.")) :-  %%%%#(\label{lst:choice:exception-start}#)
-  type(A,"classical_atom"), symbol_signature(A,("not_choose",1)).          %%%%#(\label{lst:choice:exception-end}#)
+  type(A,"classical_atom"), aspen_symbol_signature(A,("not_choose",1)).          %%%%#(\label{lst:choice:exception-end}#)
 
 templ(rule(E),format("{0} | {1} :- {2}{3}.", (node(A),(H,(B,(LS,())))))) :- %%%%#(\label{lst:choice:rule-start}#)
   choice(R,E), e_head(E,A), templ(hat(E),H),
@@ -34,16 +37,16 @@ templ(rule(E),format("{0} | {1} :- {2}{3}.", (node(A),(H,(B,(LS,())))))) :- %%%%
 templ(agg_element(E),format("{0} : {1}{2}",(H,(node(A),(LS,()))))) :-      %%%%#(\label{lst:choice:agg-ele-start}#)
   choice(R,E), e_head(E,A), templ(hat(E),H), templ(cond(E),LS).            %%%%#(\label{lst:choice:agg-ele-end}#)
 
-aspen(query(make_list(agg_elements(R),T,I))) :-
-  choice(R,E), named_child_index(E,I), templ(agg_element(E),T).
+aspen_make_list_for(agg_elements(R),T,I) :-
+  choice(R,E), aspen_named_child_index(E,I), templ(agg_element(E),T).
 
 templ(constraint(R), format(":- {0}, not #count{{ {1} }} {2}.",(B,(J,(U,()))))) :-
   choice(R,E), templ(body(R),B), templ(upper(R),U),
-  aspen(return(make_list(agg_elements(R)),C)), J=join("; ",C).
+  aspen_make_list(agg_elements(R),C), J=join("; ",C).
 
-aspen(query(make_list(rules(R), T, I))) :-
-  choice(R,E), named_child_index(E,I), templ(rule(E),T).
+aspen_make_list_for(rules(R), T, I) :-
+  choice(R,E), aspen_named_child_index(E,I), templ(rule(E),T).
 
 aspen(replace(node(R),join("\n",(T, C)))) :-
-  choice(R,_), aspen(return(make_list(rules(R)), C)),
+  choice(R,_), aspen_make_list(rules(R), C),
   templ(constraint(R),T).

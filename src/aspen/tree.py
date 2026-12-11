@@ -154,7 +154,7 @@ class AspenTree:  # pylint: disable=too-many-instance-attributes
     ";"), only unnamed nodes of these kinds are reified. Leaving them
     out makes reification and transformation faster. Nodes left out
     have no facts at all, next_sibling/2 then links each reified node
-    to the next reified one, and child_index/2 counts only reified
+    to the next reified one, and aspen_child_index/2 counts only reified
     nodes; paths still count all nodes. Similarly, the fields of
     children (field/2) are reified unless reify_fields is False.
     """

@@ -19,6 +19,18 @@
   ordering edits without child indices
 - the transformation no longer includes `child_index/2` implicitly: encodings
   using it must include `@aspen/generic/derived_predicates/child_index.lp`
+- the predicates of the bundled encodings are prefixed with `aspen_` (their
+  helpers with `_aspen_`), and queries no longer nest in `aspen/1`: a query
+  `aspen(query(q(X)))` with answers `aspen(return(..., Y))` is now asked by
+  `aspen_q_for(X)` and answered by `aspen_q(X, Y)`, which is faster to ground
+- the derived predicates `child_index`, `named_child_index`,
+  `next_named_sibling` and `symbol_signature` are derived only for the nodes
+  asked for via `aspen_child_index_for/1` and so on, instead of for all nodes,
+  which made grounding slow for large programs; `named/1` is now
+  `aspen_named/1`, and `skip_named_child_index/1` is
+  `aspen_skip_named_child_index/1`; `named_child_index.lp` no longer includes
+  `child_index.lp` and `named.lp`, and `symbol_signature.lp` no longer derives
+  `symbol/1`
 - speed up messages about nodes (logs, exceptions), whose cost grew with the
   size of the source, and processing the results of transformation steps
 - speed up applying edits, whose cost grew quadratically with the size of the

@@ -36,26 +36,24 @@ class TestParseErrors(TestCaseWithRedirectedLogs):
             default_language=clingo_lang, id_generator=id_counter(start=-1, step=-1)
         )
         expected.parse(text, identifier=source)
-        query = Function("isomorphic", [source, source])
         control = Control()
         control.load(str(generic_util_path / "queries" / "isomorphic.lp"))
         with control.backend() as backend:
             for fact in tree.source_facts(source) + expected.facts:
                 backend.add_rule([backend.add_atom(fact)])
-            aspen_query = Function("aspen", [Function("query", [query])])
-            backend.add_rule([backend.add_atom(aspen_query)])
+            query = Function("aspen_isomorphic_for", [source, source])
+            backend.add_rule([backend.add_atom(query)])
         control.ground()
-        answers: list[Symbol] = []
+        answers: list[str] = []
 
         def on_model(model: Model) -> Literal[False]:
-            for symb in model.symbols(shown=True):
-                if symb.match("aspen", 1) and symb.arguments[0].match("return", 2):
-                    if symb.arguments[0].arguments[0] == query:
-                        answers.append(symb.arguments[0].arguments[1])
+            for symb in model.symbols(atoms=True):
+                if symb.name.startswith("aspen_isomorphic") and symb.name != query.name:
+                    answers.append(str(symb))
             return False
 
         control.solve(on_model=on_model)
-        self.assertEqual(answers, [query])
+        self.assertEqual(answers, [str(Function("aspen_isomorphic", [source, source]))])
 
     def test_parse_error_adds_nothing(self) -> None:
         """Test that a source with syntax errors is neither added to the
