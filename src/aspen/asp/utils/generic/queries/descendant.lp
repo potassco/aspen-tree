@@ -1,8 +1,11 @@
-aspen(exception(format("Expected node identifier, found {}.", (@symbol_to_string(Node), ())))) :-
-  aspen(query(descendant(Node))), not node(Node).
+% aspen_descendant(N, M): M is a descendant of node N, including N
+% itself, for each node N given by aspen_descendant_for(N).
 
-aspen(return(query(descendant(Node)), Node)) :-
-  aspen(query(descendant(Node))).
+aspen(exception(format("Expected node identifier for aspen_descendant_for/1, found {}.",
+                       (@symbol_to_string(N), ())))) :-
+  aspen_descendant_for(N), not node(N).
 
-aspen(return(query(descendant(Node)), Node'')) :-
-  aspen(return(query(descendant(Node)), Node')), child(Node', Node'').
+aspen_descendant(N, N) :- aspen_descendant_for(N), node(N).
+aspen_descendant(N, M') :- aspen_descendant(N, M), child(M, M').
+
+#defined aspen_descendant_for/1.

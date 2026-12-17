@@ -1,42 +1,26 @@
-aspen(exception(
-  format("Expected input N to query delete_subtree(N) to be node id, found: {0}",
-         (@symbol_to_string(N), ())))) :-
-  aspen(query(delete_subtree(N))), not node(N).
+% aspen_delete_subtree(N, F): F is a fact of the subtree of node N,
+% including the child/2 fact connecting N to its parent, and the
+% next_sibling/2 facts connecting N to its siblings, for each node N
+% given by aspen_delete_subtree_for(N).
 
-aspen(delete_in_subtree(delete_subtree(N), node(N))) :-
-  aspen(query(delete_subtree(N))), node(N).
+aspen(exception(format("Expected node identifier for aspen_delete_subtree_for/1, found {}.",
+                       (@symbol_to_string(N), ())))) :-
+  aspen_delete_subtree_for(N), not node(N).
 
-aspen(delete_in_subtree(delete_subtree(N), child(P, N))) :-
-  aspen(query(delete_subtree(N))), node(N), child(P, N).
-% effects of deleting a node
+% the nodes of the subtree
+_aspen_delete_subtree(N, N) :- aspen_delete_subtree_for(N), node(N).
+_aspen_delete_subtree(N, M') :- _aspen_delete_subtree(N, M), child(M, M').
 
-aspen(delete_in_subtree(Query, (node(Id');child(Id,Id')))) :-
-  aspen(delete_in_subtree(Query, node(Id))), child(Id,Id').
+aspen_delete_subtree(N, child(P, N)) :- aspen_delete_subtree_for(N), node(N), child(P, N).
+aspen_delete_subtree(N, node(M)) :- _aspen_delete_subtree(N, M).
+aspen_delete_subtree(N, child(M, M')) :- _aspen_delete_subtree(N, M), child(M, M').
+aspen_delete_subtree(N, next_sibling(M, M')) :- _aspen_delete_subtree(N, M), next_sibling(M, M').
+aspen_delete_subtree(N, next_sibling(M', M)) :- _aspen_delete_subtree(N, M), next_sibling(M', M).
+aspen_delete_subtree(N, type(M, T)) :- _aspen_delete_subtree(N, M), type(M, T).
+aspen_delete_subtree(N, error(M)) :- _aspen_delete_subtree(N, M), error(M).
+aspen_delete_subtree(N, missing(M)) :- _aspen_delete_subtree(N, M), missing(M).
+aspen_delete_subtree(N, extra(M)) :- _aspen_delete_subtree(N, M), extra(M).
+aspen_delete_subtree(N, leaf_text(M, T)) :- _aspen_delete_subtree(N, M), leaf_text(M, T).
+aspen_delete_subtree(N, field(M, F)) :- _aspen_delete_subtree(N, M), field(M, F).
 
-aspen(delete_in_subtree(Query, next_sibling(Id,Id'))) :-
-  aspen(delete_in_subtree(Query, node(Id))), next_sibling(Id,Id').
-
-aspen(delete_in_subtree(Query, next_sibling(Id',Id))) :-
-  aspen(delete_in_subtree(Query, node(Id))), next_sibling(Id',Id).
-
-aspen(delete_in_subtree(Query, type(Id,T))) :-
-  aspen(delete_in_subtree(Query, node(Id))), type(Id,T).
-
-aspen(delete_in_subtree(Query, error(Id))) :-
-  aspen(delete_in_subtree(Query, node(Id))), error(Id).
-
-aspen(delete_in_subtree(Query, missing(Id))) :-
-  aspen(delete_in_subtree(Query, node(Id))), missing(Id).
-
-aspen(delete_in_subtree(Query, extra(Id))) :-
-  aspen(delete_in_subtree(Query, node(Id))), extra(Id).
-
-aspen(delete_in_subtree(Query, leaf_text(Id,Text))) :-
-  aspen(delete_in_subtree(Query, node(Id))), leaf_text(Id,Text).
-
-aspen(delete_in_subtree(Query, field(Id,Name))) :-
-  aspen(delete_in_subtree(Query, node(Id))), field(Id,Name).
-
-% return from query
-
-aspen(return(Query, Fact)) :- aspen(delete_in_subtree(Query, Fact)).
+#defined aspen_delete_subtree_for/1.

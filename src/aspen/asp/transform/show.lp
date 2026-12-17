@@ -11,5 +11,4 @@
      print(T);
      print(O,T);
      exception(T);
-     exception(N,T);
-     return(path_of_node(N),P)).
+     exception(N,T)).

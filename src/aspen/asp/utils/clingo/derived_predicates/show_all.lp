@@ -1,1 +1,1 @@
-#show symbol_signature/2.
+#show aspen_symbol_signature/2.

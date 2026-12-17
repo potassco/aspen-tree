@@ -59,10 +59,12 @@ func_arg(N,IT,A) :-
 _func_symb(N,func(I,())) :- func_arg(N,I,A), type(A,"empty_pool_item").
 
 % case: function has terms argument
-aspen(query(make_list(A, CS, I))) :-
-  func_arg(N,I,A), type(A,"terms"), child(A,C), named_child_index(C,I), symb(C,CS).
+aspen_named_child_index_for(C) :- type(A,"terms"), child(A,C).
 
-_func_symb(N,func(I,C)) :- func_arg(N,I,A), aspen(return(make_list(A),C)).
+aspen_make_list_for(A, CS, I) :-
+  func_arg(N,I,A), type(A,"terms"), child(A,C), aspen_named_child_index(C,I), symb(C,CS).
+
+_func_symb(N,func(I,C)) :- func_arg(N,I,A), aspen_make_list(A,C).
 
 % finally, determine if function is external or not
 symb(N,func(I,A)) :- _func_symb(N,func(I,A)), type(N,"function").
@@ -71,7 +73,7 @@ symb(N,ext_func(I,A)) :- _func_symb(N,func(I,A)), type(N,"external_function").
 
 % TUPLE
 % tuple with no child
-symb(N,tuple(())) :- type(N,"tuple"), #false: child(N,C), named(C).
+symb(N,tuple(())) :- type(N,"tuple"), #false: child(N,C), type(C,_).
 % tuple with empty pool item and lone comma evaluate to empty tuple
 symb(N,tuple(()))
   :- type(N,"tuple"), child(N,C), type(C,"lone_comma";"empty_pool_item").
@@ -80,9 +82,9 @@ symb(N,tuple(()))
 % during evaluation by gringo, and we do this already when defining the symbol
 symb(N,CS) :- type(N,"tuple"), child(N,C), symb(C,CS).
 % finally, a tuple may have terms
-aspen(query(make_list(T,CS,I))) :-
+aspen_make_list_for(T,CS,I) :-
   type(N,"tuple"), child(N,T), type(T,"terms"),
-  child(T,C), named_child_index(C,I), symb(C,CS).
+  child(T,C), aspen_named_child_index(C,I), symb(C,CS).
 
 symb(N,tuple(C)) :-
-  type(N,"tuple"), child(N,T), type(T,"terms"), aspen(return(make_list(T),C)).
+  type(N,"tuple"), child(N,T), type(T,"terms"), aspen_make_list(T,C).

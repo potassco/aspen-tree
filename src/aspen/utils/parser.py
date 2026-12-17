@@ -47,6 +47,35 @@ def _add_source_arguments(subparser: ArgumentParser, source_help: str) -> None:
             "nodes), instead of raising immediately [default: raise]"
         ),
     )
+    subparser.add_argument(
+        "--unnamed-nodes",
+        choices=["all", "none"],
+        default=None,
+        help=(
+            "whether to reify unnamed nodes (punctuation, keywords and other "
+            "nodes without a type/2 fact); leaving them out is faster, if the "
+            "meta-encodings do not need them [default: all, or none but those "
+            "given by --unnamed-node]"
+        ),
+    )
+    subparser.add_argument(
+        "--unnamed-node",
+        action="append",
+        default=[],
+        metavar="KIND",
+        help=(
+            "reify the unnamed nodes of this kind (their text, e.g. ';') but "
+            "no others; may be repeated"
+        ),
+    )
+    subparser.add_argument(
+        "--no-fields",
+        action="store_true",
+        help=(
+            "do not reify the fields of children (field/2), which is faster, "
+            "if the meta-encodings do not need them [default: reify them]"
+        ),
+    )
 
 
 def _add_reify_parser(subparsers: "_SubParsersAction[ArgumentParser]") -> None:

@@ -66,7 +66,7 @@ class TestTreeSitterUtils(  # pylint: disable=too-many-public-methods
         old_tree: Tree,
         new_tree: Tree,
         expected_change_descriptors: list[ExpectedChangeDescriptor],
-    ) -> list[Change]:
+    ) -> list[tuple[list[Node], list[Node]]]:
         """Given an old tree, a new tree (generated via re-parsing),
         retrieve the list of changes desribed by the input list of
         change descriptors."""
@@ -118,7 +118,27 @@ class TestTreeSitterUtils(  # pylint: disable=too-many-public-methods
         expected_changes = self.get_changes_from_descriptors(
             old_tree, new_tree, expected_change_descriptors
         )
-        self.assertListEqual(changes, expected_changes)
+        self.assertListEqual(
+            [(c.old_siblings, c.new_siblings) for c in changes], expected_changes
+        )
+        for change in changes:
+            self.assert_change_located(old_tree, change)
+
+    def assert_change_located(self, old_tree: Tree, change: Change) -> None:
+        """Assert that the location of a change identifies its old
+        siblings in the old tree, and its new siblings."""
+        old_parent = get_node_at_path(
+            old_tree, list(change.old_parent_path), reverse=True
+        )
+        old_end = change.old_start + len(change.old_siblings)
+        self.assertEqual(
+            old_parent.children[change.old_start : old_end], change.old_siblings
+        )
+        self.assertLessEqual(old_end, old_parent.child_count)
+        new_end = change.new_start + len(change.new_siblings)
+        self.assertEqual(
+            change.new_parent.children[change.new_start : new_end], change.new_siblings
+        )
 
     def test_changes_no_edit(self) -> None:
         """Test that there are no reported changes when no edit is performed."""

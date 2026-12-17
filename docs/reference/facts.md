@@ -50,12 +50,44 @@ The node types and field names are those of the grammar, see e.g. the
   interface.
 - Nodes are identified by integers, which are unique across all
   sources. They do not follow the order of the nodes in the text: to
-  order siblings, use `next_sibling/2`, or the `child_index/2`
+  order siblings, use `next_sibling/2`, or the `aspen_child_index/2`
   predicate of the [bundled encodings](encodings/index.md).
 - When a transformation edits a source, the changed parts of its tree
   are reified anew with fresh identifiers. Identifiers of unchanged
   nodes may change as well, so they should not be relied upon across
   transformation steps.
+
+## Unnamed nodes
+
+Unnamed (anonymous) nodes, such as the punctuation and keywords of a
+program, have no `type/2` fact, and make up a large share of the nodes
+of a tree. Encodings that do not look at them can leave them out of the
+facts, which makes reification and transformations faster: with
+`--unnamed-nodes none` (`reify_unnamed=False` in Python), unnamed nodes
+have no facts at all, and with `--unnamed-node KIND` (repeated for
+several kinds, `reify_unnamed=[KIND, ...]` in Python), only the unnamed
+nodes of the given kinds, i.e. with the given texts, have facts. For
+`a :- b.`, `--unnamed-node ":-"` leaves out the node `5` of the example
+above, and links the remaining children of the rule by
+`next_sibling(2,3).  next_sibling(3,4).`
+
+Then
+
+- `next_sibling/2` links each node to its next sibling that has facts,
+  skipping the nodes left out, and `aspen_child_index/2` counts only the
+  nodes with facts (`aspen_named_child_index/2` is the same either way);
+- encodings matching the text of unnamed nodes, as in `leaf_text(N,
+  ";")`, need these nodes to be reified, as do encodings counting the
+  children of nodes, or reading the leaf texts of nodes of any type;
+- unnamed nodes that are missing (`missing/1`) or extra (`extra/1`) are
+  always reified.
+
+## Fields
+
+Fields (`field/2`) are reified by default. Encodings that do not use
+them, nor bundled encodings using them (such as `aspen_symbol_signature/2`),
+can leave them out with `--no-fields` (`reify_fields=False` in Python),
+which makes reification and transformations faster.
 
 ## Syntax errors
 
