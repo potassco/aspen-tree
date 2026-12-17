@@ -52,8 +52,9 @@
 % =====================================================================
 
 % stmt(S,St,I): St is the I-th statement of source S
+aspen_named_child_index_for(St) :- source_root(_,Root), child(Root,St).
 stmt(S,St,I) :- source_root(S,Root), child(Root,St), type(St,_),
-  named_child_index(St,I).
+  aspen_named_child_index(St,I).
 
 sign(N) :- child(N,C), field(C,"sign").
 has_body(St) :- stmt(_,St,_), child(St,B), field(B,"body").
@@ -101,7 +102,8 @@ head_var(St,V) :- head_atom(St,A), var(A,V).
 nonhead_var(St,V) :- rvar(St,V), head_atom(St,_), not head_var(St,V).
 
 % predicates: idb are those defined by rules, edb the others
-pred(A,P) :- atom(_,A), type(A,"symbolic_atom"), symbol_signature(A,P).
+aspen_symbol_signature_for(A) :- atom(_,A), type(A,"symbolic_atom").
+pred(A,P) :- atom(_,A), type(A,"symbolic_atom"), aspen_symbol_signature(A,P).
 idb(P) :- rule(St), head_atom(St,A), pred(A,P).
 edb(P) :- atom(_,A), pred(A,P), not idb(P).
 
@@ -167,14 +169,14 @@ aspen(exception(node(St),"BDG: the program is not tight (positive cycle through 
 % ---------------------------------------------------------------------
 
 % the body literals of a rule, as a list
-aspen(query(make_list(Id,B,(K,B)))) :- body(Id,K,B).
+aspen_make_list_for(Id,B,(K,B)) :- body(Id,K,B).
 has_out_body(Sec,R) :- body((Sec,R),_,_).
 
 text(Sec,R,format("{}.",(H,()))) :- out(Sec,R,H), not has_out_body(Sec,R).
 text(Sec,R,format("{} :- {}.",(H,(join(", ",L),())))) :-
-  out(Sec,R,H), H != none, aspen(return(make_list((Sec,R)),L)).
+  out(Sec,R,H), H != none, aspen_make_list((Sec,R),L).
 text(Sec,R,format(":- {}.",(join(", ",L),()))) :-
-  out(Sec,R,none), aspen(return(make_list((Sec,R)),L)).
+  out(Sec,R,none), aspen_make_list((Sec,R),L).
 
 % lines(Sec,L): the list of the texts of section Sec, ordered by rank.
 % This cannot use make_list, as its elements are themselves built from
